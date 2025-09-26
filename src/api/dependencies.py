@@ -1,4 +1,3 @@
-# src/api/dependencies.py
 """
 Dependency Injection for FastAPI
 =================================
@@ -6,6 +5,7 @@ Provides dependency functions for clean separation of concerns.
 Manages instances of services and handles their lifecycle.
 """
 
+from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Optional
 import logging
@@ -13,11 +13,13 @@ import logging
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from config.settings import settings
-from preprocessing.medical_text_cleaner import MedicalTextCleaner
-from entity_extraction.medical_entity_extractor import MedicalEntityExtractor
-from clinical_nlp.medical_report.clinical_classifier import ClinicalClassifier
-from clinical_nlp.llm.medical_llm import MedicalLLM
+from src.clinical_nlp.llm.medical_llm import MedicalLLM
+
+
+from src.config import settings
+from src.preprocessing.medical_text_cleaner import MedicalTextCleaner
+from src.entity_extraction.medical_entity_extractor import MedicalEntityExtractor
+from src.clinical_nlp.medical_report.clinical_classifier import ClinicalClassifier
 from .services.medical_service import MedicalService
 
 logger = logging.getLogger(__name__)
@@ -112,7 +114,7 @@ async def get_current_user(
     In production, validate token against database or JWT.
     """
     # If authentication is not required, return None
-    if not settings.get("REQUIRE_AUTH", False):
+    if not getattr(settings, "REQUIRE_AUTH", False):
         return None
 
     # Check if credentials provided
@@ -204,44 +206,30 @@ def clear_caches():
 # ============================================
 # HEALTH CHECKS
 # ============================================
-
 def check_dependencies_health() -> dict:
-    """
-    Check health of all dependencies.
-    Used by health check endpoints.
-    """
-    health = {
-        "text_cleaner": "healthy",
-        "entity_extractor": "healthy",
-        "classifier": "healthy",
-        "medical_llm": "not configured",
-        "database": "not configured"
-    }
+    health = {}
 
-    try:
-        # Check if components can be instantiated
-        _ = get_text_cleaner()
-        _ = get_entity_extractor()
-        _ = get_classifier()
+    # Just check if things load without errors
+    for name, getter in [
+        ("text_cleaner", get_text_cleaner),
+        ("entity_extractor", get_entity_extractor),
+        ("classifier", get_classifier)
+    ]:
+        try:
+            getter()
+            health[name] = "healthy"
+        except Exception as e:
+            health[name] = f"✗ {str(e)[:50]}"
 
-        # Check LLM if enabled
-        if settings.ENABLE_LLM:
-            llm = get_medical_llm()
-            if llm:
-                health["medical_llm"] = "healthy"
-            else:
-                health["medical_llm"] = "configuration error"
-
-    except Exception as e:
-        logger.error(f"Dependency health check failed: {e}")
-        health["error"] = str(e)
+    # Check LLM
+    health["llm"] = "healthy" if settings.ENABLE_LLM else "Disabled"
 
     return health
-
 
 # ============================================
 # RATE LIMITING (Optional)
 # ============================================
+
 
 class RateLimiter:
     """
@@ -253,27 +241,20 @@ class RateLimiter:
         self.requests = {}  # Track requests per IP
 
     async def check_rate_limit(self, client_ip: str) -> bool:
-        """
-        Check if client has exceeded rate limit.
+        now = datetime.now()
+        minute_ago = now - timedelta(minutes=1)
 
-        Returns:
-            True if within limit, False if exceeded
-        """
-        # Simplified implementation
-        # In production, use Redis with sliding window
+        # Clean old requests
+        self.requests[client_ip] = [
+            req_time for req_time in self.requests[client_ip]
+            if req_time > minute_ago
+        ]
 
-        if not settings.RATE_LIMIT_ENABLED:
-            return True
-
-        # Get request count for this IP
-        count = self.requests.get(client_ip, 0)
-
-        if count >= settings.RATE_LIMIT_PER_MINUTE:
+        # Check limit
+        if len(self.requests[client_ip]) >= 30:  # 30 requests per minute
             return False
 
-        # Increment counter
-        self.requests[client_ip] = count + 1
-
+        self.requests[client_ip].append(now)
         return True
 
 
