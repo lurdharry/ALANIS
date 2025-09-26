@@ -4,7 +4,7 @@ __pycache__
 *.pyd
 .git
 .gitignore
-.env
+.env*
 *.log
 data/
 logs/
@@ -13,3 +13,10 @@ logs/
 *.md
 tests/
 docs/
+postgres_data/
+redis_data/
+alanis/  # conda environment if exists locally
+*.whl
+*.egg-info
+.pytest_cache/
+.coverage

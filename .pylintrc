@@ -1,0 +1,7 @@
+[MESSAGES CONTROL]
+# SQLAlchemy func is dynamically generated
+disable=not-callable
+
+[TYPECHECK]
+# Tell pylint to ignore SQLAlchemy dynamic attributes
+ignored-classes=SQLAlchemy,scoped_session,func
