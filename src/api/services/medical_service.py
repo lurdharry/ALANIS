@@ -1,26 +1,28 @@
 """
-Medical Service - Business Logic Orchestration
-===============================================
 Orchestrates all NLP components to process medical text.
 This is where entity extraction, classification, and LLM work together.
 """
 
-from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, field
+import hashlib
 import logging
 from datetime import datetime
 
-from preprocessing.medical_text_cleaner import MedicalTextCleaner
-from entity_extraction.medical_entity_extractor import MedicalEntityExtractor, EntityType
-from clinical_nlp.medical_report.clinical_classifier import ClinicalClassifier, UrgencyLevel
-from clinical_nlp.llm.medical_llm import MedicalLLM
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+
+# Fixed imports with proper src prefix
+from src.preprocessing.medical_text_cleaner import MedicalTextCleaner
+from src.entity_extraction.medical_entity_extractor import MedicalEntityExtractor
+from src.clinical_nlp.medical_report.clinical_classifier import ClinicalClassifier
+from src.clinical_nlp.llm.medical_llm import MedicalLLM
 
 logger = logging.getLogger(__name__)
-
 
 # ============================================
 # DATA CLASSES
 # ============================================
+
 
 @dataclass
 class ProcessingResult:
@@ -31,15 +33,14 @@ class ProcessingResult:
     cleaned_text: str
 
     # Extracted data
-    entities: List[Dict]
-    entity_relations: List[Dict]
+    entities: Dict[str, List]  # Changed to match actual output format
     sections: Dict[str, str]
 
     # Classification
-    urgency: str
-    department: str
-    risk_factors: List[str]
-    red_flags: List[str]
+    urgency: Optional[str] = None
+    department: Optional[str] = None
+    risk_factors: List[str] = field(default_factory=list)
+    red_flags: List[str] = field(default_factory=list)
 
     # AI insights (optional)
     ai_diagnosis: Optional[Dict] = None
@@ -57,30 +58,25 @@ class ProcessingResult:
             'original_text': self.original_text,
             'cleaned_text': self.cleaned_text,
             'entities': self.entities,
-            'entity_relations': self.entity_relations,
             'sections': self.sections,
             'classification': {
                 'urgency': self.urgency,
                 'department': self.department,
                 'risk_factors': self.risk_factors,
-                'red_flags': self.red_flags
+                'red_flags': self.red_flags,
+                'confidence': self.confidence_score
             },
             'ai_insights': {
                 'diagnosis': self.ai_diagnosis,
                 'treatment': self.ai_treatment,
                 'summary': self.summary
-            },
+            } if (self.ai_diagnosis or self.ai_treatment or self.summary) else None,
             'metadata': {
                 'processing_time_ms': self.processing_time_ms,
-                'confidence_score': self.confidence_score,
                 'warnings': self.warnings
             }
         }
 
-
-# ============================================
-# MAIN SERVICE CLASS
-# ============================================
 
 class MedicalService:
     """
@@ -106,9 +102,10 @@ class MedicalService:
         self.entity_extractor = entity_extractor
         self.classifier = classifier
         self.medical_llm = medical_llm
+        self._cache = {}
 
         logger.info(
-            f"MedicalService initialized (LLM: {'enabled' if medical_llm else 'disabled'})")
+            "MedicalService initialized (LLM: {'enabled' if %s else 'disabled'})", medical_llm)
 
     # ============================================
     # MAIN PROCESSING METHOD
@@ -116,68 +113,64 @@ class MedicalService:
 
     def process_clinical_text(self,
                               text: str,
-                              enable_ai: bool = True,
-                              extract_sections: bool = True) -> ProcessingResult:
+                              enable_ai: bool = False,
+                              extract_sections: bool = True) -> Dict:
         """
         Process medical text through the full pipeline.
-
-        Args:
-            text: Raw medical text
-            enable_ai: Use AI for insights (if available)
-            extract_sections: Extract document sections
-
-        Returns:
-            ProcessingResult with all extracted information
+        Returns a dictionary for easy JSON serialization.
         """
+        cache_key = hashlib.md5(
+            f"{text}:{enable_ai}:{extract_sections}".encode()).hexdigest()
+
+        if cache_key in self._cache:
+            logger.debug("Returning cached result")
+            cached = self._cache[cache_key].copy()
+            cached['from_cache'] = True
+            return cached
 
         start_time = datetime.now()
         warnings = []
 
         try:
-            # STEP 1: Clean and normalize text
+
             logger.debug("Step 1: Cleaning text")
             cleaned_text = self.text_cleaner.clean(text)
 
-            # STEP 2: Extract document sections
             sections = {}
             if extract_sections:
                 logger.debug("Step 2: Extracting sections")
-                sections = self.text_cleaner.extract_sections(text)
+                try:
+                    sections = self.text_cleaner.extract_sections(text)
+                except Exception as e:
+                    logger.warning("Section extraction failed: %s", e)
+                    sections = {}
 
-            # STEP 3: Extract medical entities
             logger.debug("Step 3: Extracting entities")
-            extraction_result = self.entity_extractor.extract_all(cleaned_text)
+            entities_result = self.entity_extractor.extract(cleaned_text)
 
-            # Convert entities to dict format
-            entities = [
-                {
-                    'text': e.text,
-                    'type': e.type.value,
-                    'start': e.start_pos,
-                    'end': e.end_pos,
-                    'confidence': e.confidence,
-                    'normalized': e.normalized,
-                    'attributes': e.attributes
-                }
-                for e in extraction_result.entities
-            ]
+            entities = entities_result.get('entities', {})
 
-            # Convert relations to dict format
-            relations = [
-                {
-                    'entity1': r.entity1.text,
-                    'entity2': r.entity2.text,
-                    'relation': r.relation_type,
-                    'confidence': r.confidence
-                }
-                for r in extraction_result.relations
-            ]
-
-            # STEP 4: Classify urgency and department
             logger.debug("Step 4: Classifying clinical urgency")
-            classification = self.classifier.classify(cleaned_text)
+            classification = None
+            urgency = None
+            department = None
+            risk_factors = []
+            red_flags = []
+            confidence = 0.0
 
-            # STEP 5: AI insights (optional)
+            try:
+                classification = self.classifier.classify(
+                    cleaned_text)
+                urgency = classification.get('urgency', 'ROUTINE')
+                department = classification.get('department', 'GENERAL')
+                risk_factors = classification.get('risk_factors', [])
+                red_flags = classification.get('red_flags', [])
+                confidence = classification.get('confidence', 0.5)
+            except Exception as e:
+                logger.warning("Classification failed: %s", e)
+                urgency = 'ROUTINE'
+                department = 'GENERAL'
+
             ai_diagnosis = None
             ai_treatment = None
             summary = None
@@ -186,171 +179,210 @@ class MedicalService:
                 logger.debug("Step 5: Generating AI insights")
 
                 # Only use AI for complex or urgent cases
-                if self._should_use_ai(classification.urgency, len(entities)):
-                    # Extract relevant information for AI
-                    symptoms = [e for e in extraction_result.entities
-                                if e.type == EntityType.SYMPTOM]
-                    conditions = [e for e in extraction_result.entities
-                                  if e.type == EntityType.CONDITION]
+                if self._should_use_ai(urgency, len(entities.get('symptoms', []))):
+                    symptoms = entities.get('symptoms', [])
+                    conditions = entities.get('conditions', [])
 
-                    # Get AI diagnosis suggestion
                     if symptoms:
                         try:
-                            diagnosis_suggestion = self.medical_llm.suggest_diagnosis(
-                                symptoms=[s.text for s in symptoms]
+                            ai_diagnosis = self.medical_llm.suggest_diagnosis(
+                                symptoms=[s['text'] if isinstance(
+                                    s, dict) else s for s in symptoms]
                             )
-                            ai_diagnosis = diagnosis_suggestion.to_dict()
+                            if hasattr(ai_diagnosis, 'to_dict'):
+                                ai_diagnosis = ai_diagnosis.to_dict()
                         except Exception as e:
-                            logger.error(f"AI diagnosis failed: {e}")
+                            logger.error("AI diagnosis failed: %s", e)
                             warnings.append("AI diagnosis unavailable")
 
-                    # Get AI treatment plan
                     if conditions:
                         try:
-                            treatment_plan = self.medical_llm.generate_treatment_plan(
-                                diagnosis=conditions[0].text
+                            condition_text = conditions[0]['text'] if isinstance(
+                                conditions[0], dict) else conditions[0]
+                            ai_treatment = self.medical_llm.generate_treatment_plan(
+                                diagnosis=condition_text
                             )
-                            ai_treatment = treatment_plan.to_dict()
+                            if hasattr(ai_treatment, 'to_dict'):
+                                ai_treatment = ai_treatment.to_dict()
                         except Exception as e:
-                            logger.error(f"AI treatment failed: {e}")
+                            logger.error("AI treatment failed: %s", e)
                             warnings.append("AI treatment plan unavailable")
 
-                    # Generate summary
                     try:
                         summary = self.medical_llm.summarize_clinical_note(
                             cleaned_text)
                     except Exception as e:
-                        logger.error(f"AI summary failed: {e}")
+                        logger.error("AI summary failed: %s", e)
                         warnings.append("AI summary unavailable")
 
-            # Calculate processing time
             processing_time = (
                 datetime.now() - start_time).total_seconds() * 1000
 
-            # Create result
-            result = ProcessingResult(
-                original_text=text,
-                cleaned_text=cleaned_text,
-                entities=entities,
-                entity_relations=relations,
-                sections=sections,
-                urgency=classification.urgency.value,
-                department=classification.department.value,
-                risk_factors=classification.risk_factors,
-                red_flags=classification.red_flags,
-                ai_diagnosis=ai_diagnosis,
-                ai_treatment=ai_treatment,
-                summary=summary,
-                processing_time_ms=processing_time,
-                confidence_score=classification.confidence,
-                warnings=warnings
-            )
+            result = {
+                'original_text': text,
+                'cleaned_text': cleaned_text,
+                'entities': entities,
+                'sections': sections,
+                'urgency': urgency,
+                'department': department,
+                'risk_factors': risk_factors,
+                'red_flags': red_flags,
+                'confidence_score': confidence,
+                'processing_time_ms': processing_time,
+                'warnings': warnings
+            }
 
-            logger.info(f"Processed text in {processing_time:.2f}ms")
+            if ai_diagnosis or ai_treatment or summary:
+                result['ai_insights'] = {
+                    'diagnosis': ai_diagnosis,
+                    'treatment': ai_treatment,
+                    'summary': summary
+                }
+
+            logger.info("Processed text in %.2fms", processing_time)
+
+            self._cache[cache_key] = result
+
+            if len(self._cache) > 100:
+                self._cache.clear()
             return result
 
         except Exception as e:
-            logger.error(f"Processing failed: {e}")
+            logger.error("Processing failed: %s", e)
             raise
 
-    # ============================================
-    # SPECIALIZED METHODS
-    # ============================================
-
     def extract_entities_only(self, text: str) -> Dict:
-        """
-        Extract only entities without full processing.
-        Faster when you just need entity extraction.
-        """
+        """Extract only entities without full processing."""
         cleaned_text = self.text_cleaner.clean(text)
-        extraction_result = self.entity_extractor.extract_all(cleaned_text)
-
-        return {
-            'entities': [e.to_dict() for e in extraction_result.entities],
-            'relations': [
-                {
-                    'entity1': r.entity1.text,
-                    'entity2': r.entity2.text,
-                    'relation': r.relation_type
-                }
-                for r in extraction_result.relations
-            ]
-        }
+        return self.entity_extractor.extract(cleaned_text)
 
     def classify_urgency_only(self, text: str) -> Dict:
-        """
-        Classify urgency without full processing.
-        Useful for quick triage.
-        """
+        """Classify urgency without full processing."""
         cleaned_text = self.text_cleaner.clean(text)
-        classification = self.classifier.classify(cleaned_text)
-
-        return {
-            'urgency': classification.urgency.value,
-            'time_to_treatment': classification.urgency.time_to_treatment(),
-            'department': classification.department.value,
-            'confidence': classification.confidence,
-            'red_flags': classification.red_flags
-        }
+        entities = self.entity_extractor.extract(cleaned_text)
+        return self.classifier.classify(cleaned_text)
 
     def get_ai_diagnosis(self, text: str) -> Optional[Dict]:
-        """
-        Get AI diagnosis suggestion directly.
-        Skips entity extraction if not needed.
-        """
+        """Get AI diagnosis suggestion directly."""
         if not self.medical_llm:
-            return None
+            return {"error": "AI service not configured"}
 
         # Extract symptoms quickly
         cleaned_text = self.text_cleaner.clean(text)
-        extraction_result = self.entity_extractor.extract_all(cleaned_text)
-
-        symptoms = [e.text for e in extraction_result.entities
-                    if e.type == EntityType.SYMPTOM]
+        entities = self.entity_extractor.extract(cleaned_text)
+        symptoms = entities.get('entities', {}).get('symptoms', [])
 
         if not symptoms:
             return {"error": "No symptoms found in text"}
 
         try:
-            diagnosis = self.medical_llm.suggest_diagnosis(symptoms=symptoms)
-            return diagnosis.to_dict()
+            symptom_texts = [s['text'] if isinstance(
+                s, dict) else s for s in symptoms]
+            diagnosis = self.medical_llm.suggest_diagnosis(
+                symptoms=symptom_texts)
+            return diagnosis.to_dict() if hasattr(diagnosis, 'to_dict') else diagnosis
         except Exception as e:
-            logger.error(f"AI diagnosis failed: {e}")
+            logger.error("AI diagnosis failed: %s", e)
             return {"error": str(e)}
 
-    def generate_patient_summary(self, text: str) -> str:
+    def recommend_medications(self,
+                              condition: str,
+                              allergies: List[str] = None,
+                              current_meds: List[str] = None,
+                              age: Optional[int] = None) -> List[Dict]:
         """
-        Generate patient-friendly summary.
-        Uses simple language for patient education.
+        Recommend medications for a condition.
+        Nigerian context-aware recommendations.
         """
-        if not self.medical_llm:
-            return "Summary generation requires AI service"
+        # Basic medication recommendations (can be enhanced with database)
+        medication_map = {
+            'malaria': [
+                {'name': 'Artemether-lumefantrine',
+                    'dosage': '80mg/480mg BD x 3 days', 'local_brand': 'Coartem'},
+                {'name': 'Artesunate', 'dosage': '2.4mg/kg IV', 'for': 'severe cases'}
+            ],
+            'typhoid': [
+                {'name': 'Ciprofloxacin', 'dosage': '500mg BD x 7 days'},
+                {'name': 'Azithromycin',
+                    'dosage': '1g daily x 5 days', 'alternative': True}
+            ],
+            'hypertension': [
+                {'name': 'Amlodipine', 'dosage': '5mg daily', 'first_line': True},
+                {'name': 'Lisinopril', 'dosage': '10mg daily'},
+                {'name': 'Hydrochlorothiazide', 'dosage': '25mg daily'}
+            ],
+            'diabetes': [
+                {'name': 'Metformin', 'dosage': '500mg BD', 'first_line': True},
+                {'name': 'Glibenclamide', 'dosage': '5mg daily'}
+            ]
+        }
 
-        # Process text first
+        # Get base recommendations
+        condition_lower = condition.lower()
+        recommendations = []
+
+        for key, meds in medication_map.items():
+            if key in condition_lower:
+                recommendations.extend(meds)
+
+        # Filter based on allergies
+        if allergies and recommendations:
+            recommendations = [
+                med for med in recommendations
+                if not any(allergy.lower() in med['name'].lower() for allergy in allergies)
+            ]
+
+        # Consider age adjustments
+        if age and age < 12:
+            for med in recommendations:
+                med['pediatric_note'] = 'Adjust dosage for pediatric patient'
+        elif age and age > 65:
+            for med in recommendations:
+                med['geriatric_note'] = 'Consider reduced dosage for elderly patient'
+
+        return recommendations if recommendations else [
+            {'message': f'No specific recommendations found for {condition}'}
+        ]
+
+    def generate_patient_summary(self, text: str) -> str:
+        """Generate patient-friendly summary."""
         result = self.process_clinical_text(text, enable_ai=False)
 
-        # Create structured summary
         summary_parts = []
 
-        # Main complaint
-        if result.sections.get('chief_complaint'):
-            summary_parts.append(
-                f"Main concern: {result.sections['chief_complaint']}")
+        # Main complaints
+        symptoms = result.get('entities', {}).get('symptoms', [])
+        if symptoms:
+            symptom_list = [s['text'] if isinstance(
+                s, dict) else s for s in symptoms[:3]]
+            summary_parts.append(f"Symptoms: {', '.join(symptom_list)}")
 
         # Identified conditions
-        conditions = [e for e in result.entities if e['type'] == 'condition']
+        conditions = result.get('entities', {}).get('conditions', [])
         if conditions:
+            condition_list = [c['text'] if isinstance(
+                c, dict) else c for c in conditions]
             summary_parts.append(
-                f"Conditions found: {', '.join(c['text'] for c in conditions)}")
+                f"Conditions found: {', '.join(condition_list)}")
 
         # Medications
-        medications = [e for e in result.entities if e['type'] == 'medication']
+        medications = result.get('entities', {}).get('medications', [])
         if medications:
-            summary_parts.append(
-                f"Medications: {', '.join(m['text'] for m in medications)}")
+            med_list = [m['text'] if isinstance(
+                m, dict) else m for m in medications[:3]]
+            summary_parts.append(f"Medications: {', '.join(med_list)}")
 
         # Urgency
-        summary_parts.append(f"Urgency: {result.urgency}")
+        urgency = result.get('urgency', 'ROUTINE')
+        if urgency in ['EMERGENCY', 'URGENT']:
+            summary_parts.append(
+                "⚠️ URGENCY: %s - Seek immediate medical attention", urgency)
+        else:
+            summary_parts.append(f"Urgency level: {urgency}")
+
+        # Department
+        department = result.get('department', 'GENERAL')
+        summary_parts.append(f"Recommended department: {department}")
 
         return "\n".join(summary_parts)
 
@@ -358,26 +390,20 @@ class MedicalService:
     # UTILITY METHODS
     # ============================================
 
-    def _should_use_ai(self, urgency: UrgencyLevel, entity_count: int) -> bool:
-        """
-        Determine if AI should be used based on case complexity.
-        Helps manage API costs by using AI selectively.
-        """
-        # Use AI for critical/urgent cases
-        if urgency in [UrgencyLevel.CRITICAL, UrgencyLevel.URGENT]:
+    def _should_use_ai(self, urgency: str, entity_count: int) -> bool:
+        """Determine if AI should be used based on case complexity."""
+
+        if urgency in ['EMERGENCY', 'URGENT', 'HIGH']:
             return True
 
         # Use AI for complex cases (many entities)
-        if entity_count > 10:
+        if entity_count > 3:
             return True
 
-        # Skip AI for simple routine cases
         return False
 
     def validate_input(self, text: str) -> List[str]:
-        """
-        Validate input text and return any warnings.
-        """
+        """Validate input text and return any warnings."""
         warnings = []
 
         if len(text) < 20:
@@ -387,35 +413,27 @@ class MedicalService:
             warnings.append("Text very long - processing may be slow")
 
         # Check for medical content
-        medical_keywords = ['patient', 'symptom',
-                            'diagnosis', 'treatment', 'medication']
+        medical_keywords = ['patient', 'symptom', 'diagnosis', 'treatment', 'medication',
+                            'fever', 'pain', 'malaria', 'typhoid']
         if not any(keyword in text.lower() for keyword in medical_keywords):
             warnings.append("Text may not contain medical content")
 
         return warnings
 
     def get_statistics(self, text: str) -> Dict:
-        """
-        Get statistics about the processed text.
-        """
+        """Get statistics about the processed text."""
         result = self.process_clinical_text(text, enable_ai=False)
+
+        entities = result.get('entities', {})
+        total_entities = sum(len(items) for items in entities.values())
 
         return {
             'text_length': len(text),
-            'cleaned_length': len(result.cleaned_text),
-            'entity_count': len(result.entities),
-            'relation_count': len(result.entity_relations),
-            'section_count': len(result.sections),
-            'entity_types': self._count_entity_types(result.entities),
-            'has_critical_findings': result.urgency in ['critical', 'urgent'],
-            'red_flag_count': len(result.red_flags),
-            'risk_factor_count': len(result.risk_factors)
+            'cleaned_length': len(result.get('cleaned_text', '')),
+            'total_entities': total_entities,
+            'entity_breakdown': {k: len(v) for k, v in entities.items()},
+            'section_count': len(result.get('sections', {})),
+            'has_critical_findings': result.get('urgency') in ['EMERGENCY', 'URGENT'],
+            'red_flag_count': len(result.get('red_flags', [])),
+            'risk_factor_count': len(result.get('risk_factors', []))
         }
-
-    def _count_entity_types(self, entities: List[Dict]) -> Dict[str, int]:
-        """Count entities by type"""
-        counts = {}
-        for entity in entities:
-            entity_type = entity['type']
-            counts[entity_type] = counts.get(entity_type, 0) + 1
-        return counts
