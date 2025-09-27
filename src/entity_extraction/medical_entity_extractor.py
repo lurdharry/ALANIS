@@ -1,4 +1,3 @@
-# src/entity_extraction/medical_entity_extractor.py
 """
 Medical Entity Extractor Module
 ================================
@@ -7,7 +6,7 @@ Uses pattern matching and rule-based NER optimized for local context.
 """
 
 import re
-from typing import List, Dict, Optional, Tuple, Set
+from typing import List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 import logging
@@ -103,10 +102,6 @@ class ExtractionResult:
         }
 
 
-# ============================================
-# MAIN EXTRACTOR CLASS
-# ============================================
-
 class MedicalEntityExtractor:
     """
     Extracts medical entities from text using rule-based NER.
@@ -169,6 +164,18 @@ class MedicalEntityExtractor:
             "vitamin c": {"category": "supplement"},
             "folic acid": {"category": "supplement"},
             "ferrous sulfate": {"category": "supplement"},
+
+            "emzor paracetamol": {"category": "analgesic", "generic": "paracetamol"},
+            "m&b": {"category": "analgesic", "generic": "paracetamol"},
+            "boska": {"category": "analgesic", "generic": "paracetamol"},
+            "procold": {"category": "cold_medicine"},
+            "coflin": {"category": "cough_syrup"},
+            "benylin": {"category": "cough_syrup"},
+            "strepsils": {"category": "throat_lozenge"},
+            "funbact": {"category": "antifungal"},
+            "postinor": {"category": "emergency_contraception"},
+            "ampiclox": {"category": "antibiotic", "generic": "ampicillin-cloxacillin"},
+            "septrin": {"category": "antibiotic", "generic": "co-trimoxazole"},
         }
 
     def _init_conditions(self):
@@ -262,9 +269,11 @@ class MedicalEntityExtractor:
         """Regex patterns for entity extraction"""
         self.patterns = {
             # Vital signs patterns
-            'blood_pressure': r'\b(\d{2,3})/(\d{2,3})\s*(?:mmHg)?\b',
-            'temperature': r'\b(\d{2}(?:\.\d)?)\s*°?[CF]\b',
-            'pulse': r'\b(\d{2,3})\s*(?:bpm|/min|beats/min)\b',
+            'blood_pressure': r'\b(\d{2,3})[/\\](\d{2,3})\s*(?:mmHg|mm Hg)?\b',
+            'temperature': r'\b(3[5-9]|4[0-2])(?:\.\d)?\s*°?[CF]?\b',
+            'pulse': r'\b(?:pulse:?\s*)?(\d{2,3})\s*(?:bpm|/min|beats/min)\b',
+            'weight': r'\b(\d{1,3}(?:\.\d)?)\s*(?:kg|kilograms?)\b',
+            'height': r'\b(\d{1,2}(?:\.\d)?)\s*(?:m|cm|meters?|centimeters?)\b',
             'resp_rate': r'\bRR:?\s*(\d{1,2})\b',
             'spo2': r'\b(?:SpO2|O2 sat)[:\s]*(\d{2,3})%?\b',
 
@@ -279,10 +288,6 @@ class MedicalEntityExtractor:
             # Negation pattern
             'negation': r'\b(no|not|denies|denied|negative|without|absent)\b',
         }
-
-    # ============================================
-    # MAIN EXTRACTION METHOD
-    # ============================================
 
     def extract_all(self, text: str) -> ExtractionResult:
         """
@@ -340,13 +345,14 @@ class MedicalEntityExtractor:
             pattern = r'\b' + re.escape(med_name) + r'\b'
 
             for match in re.finditer(pattern, text_lower):
+                actual_text = text[match.start():match.end()]
                 entity = MedicalEntity(
-                    text=text[match.start():match.end()],
+                    text=actual_text,
                     type=EntityType.MEDICATION,
                     start_pos=match.start(),
                     end_pos=match.end(),
                     normalized=med_info.get('generic', med_name),
-                    attributes=med_info
+                    attributes=med_info.copy()
                 )
 
                 # Check if negated
@@ -596,10 +602,6 @@ class MedicalEntityExtractor:
 
         return relations
 
-    # ============================================
-    # UTILITY METHODS
-    # ============================================
-
     def _is_negated(self, text: str, entity_pos: int, window: int = 30) -> bool:
         """Check if entity is negated"""
         # Look before entity for negation words
@@ -678,3 +680,69 @@ class MedicalEntityExtractor:
             last_end = entity.end_pos
 
         return result
+
+    def extract(self, text: str) -> dict:
+        """
+        Extract entities and return in dictionary format.
+        This method provides compatibility with medical_service.py
+
+        Args:
+            text: Medical text to analyze
+
+        Returns:
+            Dictionary with entities organized by type
+        """
+        # Get full extraction result
+        result = self.extract_all(text)
+
+        # Organize entities by type for the service layer
+        entities_by_type = {
+            'symptoms': [],
+            'conditions': [],
+            'medications': [],
+            'vital_signs': [],
+            'lab_tests': [],
+            'dosages': [],
+            'frequencies': [],
+            'durations': []
+        }
+
+        # Map EntityType to dictionary keys
+        type_mapping = {
+            EntityType.SYMPTOM: 'symptoms',
+            EntityType.CONDITION: 'conditions',
+            EntityType.MEDICATION: 'medications',
+            EntityType.VITAL_SIGN: 'vital_signs',
+            EntityType.LAB_TEST: 'lab_tests',
+            EntityType.DOSAGE: 'dosages',
+            EntityType.FREQUENCY: 'frequencies',
+            EntityType.DURATION: 'durations'
+        }
+
+        # Organize entities
+        for entity in result.entities:
+            key = type_mapping.get(entity.type)
+            if key:
+                entity_dict = {
+                    'text': entity.text,
+                    'start': entity.start_pos,
+                    'end': entity.end_pos,
+                    'confidence': entity.confidence,
+                    'normalized': entity.normalized,
+                    'attributes': entity.attributes
+                }
+                entities_by_type[key].append(entity_dict)
+
+        return {
+            'entities': entities_by_type,
+            'entity_count': len(result.entities),
+            'relations': [
+                {
+                    'entity1': r.entity1.text,
+                    'entity2': r.entity2.text,
+                    'type': r.relation_type
+                }
+                for r in result.relations
+            ],
+            'metadata': result.metadata
+        }
