@@ -5,23 +5,19 @@ Medical LLM Integration
 Provides AI-powered medical insights using Large Language Models.
 Configured for Nigerian healthcare context with local disease patterns.
 """
-
+import re
 import json
 import logging
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
-from enum import Enum
-import openai
+from openai import OpenAI
 from tenacity import retry, stop_after_attempt, wait_exponential
 
-from config.settings import settings
+from src.config import settings
+
 
 logger = logging.getLogger(__name__)
 
-
-# ============================================
-# DATA CLASSES
-# ============================================
 
 @dataclass
 class LLMResponse:
@@ -98,9 +94,7 @@ class MedicalLLM:
 
         # Initialize OpenAI client if using OpenAI
         if self.provider == "openai" and self.api_key:
-            openai.api_key = self.api_key
-            self.client = openai.OpenAI(api_key=self.api_key)
-
+            self.client = OpenAI(api_key=self.api_key)
         # System prompt for Nigerian healthcare
         self.system_prompt = """You are an expert medical AI assistant specializing in Nigerian healthcare.
         Consider the following context:
@@ -112,7 +106,7 @@ class MedicalLLM:
         Provide practical, evidence-based medical advice suitable for the Nigerian healthcare system.
         Always emphasize when urgent medical attention is needed."""
 
-        logger.info(f"MedicalLLM initialized with {self.provider} provider")
+        logger.info("MedicalLLM initialized with %s provider", self.provider)
 
     # ============================================
     # MAIN METHODS
@@ -134,7 +128,15 @@ class MedicalLLM:
             DiagnosisSuggestion with differential diagnosis
         """
 
-        # Build prompt
+        if not self.api_key:
+            return DiagnosisSuggestion(
+                primary="LLM not configured - showing common diagnosis",
+                differential=self._get_common_diagnoses(symptoms),
+                confidence=0.3,
+                reasoning="Based on symptom patterns (AI not available)",
+                recommended_tests=["Complete Blood Count", "Malaria Test"]
+            )
+
         prompt = self._build_diagnosis_prompt(symptoms, history, vitals)
 
         # Get LLM response
@@ -142,7 +144,23 @@ class MedicalLLM:
 
         # Parse response
         try:
-            data = json.loads(response.content)
+            content = response.content
+            if not content.startswith('{'):
+                # Look for JSON in the text
+                json_match = re.search(r'\{.*\}', content, re.DOTALL)
+                if json_match:
+                    content = json_match.group()
+                else:
+                    # Fallback: create structured response from text
+                    return DiagnosisSuggestion(
+                        primary=content.split(
+                            '\n')[0] if content else "Unknown",
+                        differential=[],
+                        confidence=0.7,
+                        reasoning=content,
+                        recommended_tests=[]
+                    )
+            data = json.loads(content)
 
             suggestion = DiagnosisSuggestion(
                 primary=data.get('primary_diagnosis', 'Unknown'),
@@ -153,11 +171,11 @@ class MedicalLLM:
             )
 
             logger.info(
-                f"Generated diagnosis suggestion: {suggestion.primary}")
+                "Generated diagnosis suggestion: %s", suggestion.primary)
             return suggestion
 
         except (json.JSONDecodeError, KeyError) as e:
-            logger.error(f"Failed to parse diagnosis response: {e}")
+            logger.error("Failed to parse diagnosis response: %s", e)
 
             # Return default suggestion
             return DiagnosisSuggestion(
@@ -206,11 +224,11 @@ class MedicalLLM:
                 patient_education=data.get('patient_education', [])
             )
 
-            logger.info(f"Generated treatment plan for {diagnosis}")
+            logger.info("Generated treatment plan for %s", diagnosis)
             return plan
 
         except (json.JSONDecodeError, KeyError) as e:
-            logger.error(f"Failed to parse treatment response: {e}")
+            logger.error("Failed to parse treatment response: %s", e)
 
             # Return default plan
             return TreatmentPlan(
@@ -300,12 +318,12 @@ class MedicalLLM:
             "recommended_tests": ["test 1", "test 2"]
         }}"""
 
-        # Add history if provided
+        # history if provided
         history_section = ""
         if history:
             history_section = f"\nHistory: {history}"
 
-        # Add vitals if provided
+        # vitals if provided
         vitals_section = ""
         if vitals:
             vitals_section = f"\nVitals: {json.dumps(vitals)}"
@@ -342,7 +360,7 @@ class MedicalLLM:
             "patient_education": ["education point 1", "education point 2"]
         }}"""
 
-        # Add sections if provided
+        # sections if provided
         age_section = f"\nPatient age: {patient_age}" if patient_age else ""
         allergy_section = f"\nAllergies: {', '.join(allergies)}" if allergies else ""
         comorbidity_section = f"\nComorbidities: {', '.join(comorbidities)}" if comorbidities else ""
@@ -354,6 +372,19 @@ class MedicalLLM:
             comorbidity_section=comorbidity_section
         )
 
+    def _get_common_diagnoses(self, symptoms: List[str]) -> List[str]:
+        """Simple rule-based fallback"""
+        symptoms_text = " ".join(symptoms).lower()
+
+        diagnoses = []
+        if "fever" in symptoms_text:
+            diagnoses.extend(["Malaria", "Typhoid", "Viral infection"])
+        if "cough" in symptoms_text:
+            diagnoses.extend(["Respiratory infection", "Pneumonia"])
+        if "headache" in symptoms_text and "fever" in symptoms_text:
+            diagnoses.append("Meningitis (rule out)")
+
+        return diagnoses[:3]
     # ============================================
     # LLM INTERACTION
     # ============================================
@@ -393,8 +424,7 @@ class MedicalLLM:
                 completion = self.client.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    temperature=0.3,  # Lower temperature for medical accuracy
-                    max_tokens=1000
+                    max_completion_tokens=1000
                 )
 
                 # Extract response
@@ -415,7 +445,7 @@ class MedicalLLM:
             else:
                 # Placeholder for other providers
                 logger.warning(
-                    f"Provider {self.provider} not fully implemented")
+                    "Provider %s not fully implemented", self.provider)
                 return LLMResponse(
                     content="Provider not implemented",
                     model=self.model,
@@ -423,7 +453,7 @@ class MedicalLLM:
                 )
 
         except Exception as e:
-            logger.error(f"LLM API call failed: {e}")
+            logger.error("LLM API call failed: %s", e)
             raise
 
     def validate_response(self, response: str, expected_format: str = "json") -> bool:
@@ -445,5 +475,4 @@ class MedicalLLM:
             except json.JSONDecodeError:
                 return False
 
-        # For text, just check it's not empty
         return bool(response and response.strip())
