@@ -1,4 +1,3 @@
-# src/clinical_nlp/medical_report/clinical_classifier.py
 """
 Clinical Report Classifier
 ==========================
@@ -6,17 +5,13 @@ Classifies medical reports for urgency triage and department routing.
 Optimized for Nigerian healthcare system workflows.
 """
 
-from typing import List, Dict, Optional
+from typing import List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 import logging
 
 logger = logging.getLogger(__name__)
 
-
-# ============================================
-# ENUMS
-# ============================================
 
 class UrgencyLevel(Enum):
     """Triage urgency levels"""
@@ -74,17 +69,13 @@ class ClinicalClassification:
             'risk_factors': self.risk_factors,
             'red_flags': self.red_flags,
             'recommendations': self.recommendations,
-            'reason': self.reason
+            'reason': self.reason,
         }
 
     def is_critical(self) -> bool:
         """Check if case needs immediate attention"""
         return self.urgency in [UrgencyLevel.CRITICAL, UrgencyLevel.URGENT]
 
-
-# ============================================
-# CLASSIFIER
-# ============================================
 
 class ClinicalClassifier:
     """
@@ -147,7 +138,12 @@ class ClinicalClassifier:
             "vaginal bleeding in pregnancy", "preterm labor",
 
             # Others
-            "diabetic ketoacidosis", "acute psychosis", "suicidal"
+            "diabetic ketoacidosis", "acute psychosis", "suicidal",
+
+            "cerebral malaria", "yellow fever", "lassa fever",
+            "snake bite", "scorpion sting",
+            "ruptured ectopic", "retained placenta",
+            "sickle cell crisis", "vaso-occlusive crisis"
         }
 
         # Semi-urgent conditions (same day)
@@ -234,8 +230,9 @@ class ClinicalClassifier:
 
     def classify(self,
                  text: str,
+                 entities: dict = None,
                  patient_age: Optional[int] = None,
-                 patient_gender: Optional[str] = None) -> ClinicalClassification:
+                 patient_gender: Optional[str] = None) -> dict:
         """
         Classify clinical report for urgency and routing
 
@@ -271,42 +268,28 @@ class ClinicalClassifier:
         confidence = self._calculate_confidence(
             text_lower, urgency, department, red_flags
         )
+        urgency_map = {
+            'critical': 'EMERGENCY',
+            'urgent': 'URGENT',
+            'semi_urgent': 'HIGH',
+            'routine': 'ROUTINE'
+        }
 
         classification = ClinicalClassification(
-            urgency=urgency,
-            department=department,
+            urgency=urgency.value.upper(),
+            department=department.value.upper(),
             confidence=confidence,
             risk_factors=risk_factors,
             red_flags=red_flags,
             recommendations=recommendations,
             reason=urgency_reason
+
         )
 
         logger.info(
-            f"Classified as {urgency.value} urgency, route to {department.value}")
+            "Classified as %s urgency, route to %f", urgency.value, department.value)
 
-        return classification
-
-    def _classify_urgency(self, text: str) -> tuple[UrgencyLevel, str]:
-        """Classify urgency level"""
-
-        # Check critical conditions first
-        for keyword in self.critical_keywords:
-            if keyword in text:
-                return UrgencyLevel.CRITICAL, f"Critical condition: {keyword}"
-
-        # Check urgent conditions
-        for keyword in self.urgent_keywords:
-            if keyword in text:
-                return UrgencyLevel.URGENT, f"Urgent condition: {keyword}"
-
-        # Check semi-urgent conditions
-        for keyword in self.semi_urgent_keywords:
-            if keyword in text:
-                return UrgencyLevel.SEMI_URGENT, f"Semi-urgent: {keyword}"
-
-        # Default to routine
-        return UrgencyLevel.ROUTINE, "No urgent conditions detected"
+        return classification.to_dict()
 
     def _classify_department(self, text: str, patient_age: Optional[int]) -> Department:
         """Classify appropriate department"""
@@ -437,3 +420,46 @@ class ClinicalClassifier:
             confidence += 0.05
 
         return min(confidence, 1.0)  # Cap at 1.0
+
+    def _classify_urgency(self, text: str):  # Removed type hint for compatibility
+        """Classify urgency level - compatible with Python < 3.10"""
+
+        # Check critical conditions first
+        for keyword in self.critical_keywords:
+            if keyword in text:
+                return UrgencyLevel.CRITICAL, f"Critical condition: {keyword}"
+
+        # Check urgent conditions
+        for keyword in self.urgent_keywords:
+            if keyword in text:
+                return UrgencyLevel.URGENT, f"Urgent condition: {keyword}"
+
+        # Check semi-urgent conditions
+        for keyword in self.semi_urgent_keywords:
+            if keyword in text:
+                return UrgencyLevel.SEMI_URGENT, f"Semi-urgent: {keyword}"
+
+        # Default to routine
+        return UrgencyLevel.ROUTINE, "No urgent conditions detected"
+
+    def _score_urgency(self, text: str) -> dict:
+        """Score each urgency level"""
+        scores = {
+            UrgencyLevel.CRITICAL: 0,
+            UrgencyLevel.URGENT: 0,
+            UrgencyLevel.SEMI_URGENT: 0,
+            UrgencyLevel.ROUTINE: 0
+        }
+
+        # Critical gets highest weight
+        for keyword in self.critical_keywords:
+            if keyword in text:
+                scores[UrgencyLevel.CRITICAL] += 10
+
+        # Urgent gets medium weight
+        for keyword in self.urgent_keywords:
+            if keyword in text:
+                scores[UrgencyLevel.URGENT] += 5
+
+        # Return level with highest score
+        return max(scores, key=scores.get)
