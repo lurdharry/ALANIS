@@ -29,8 +29,6 @@ __all__ = [
     "config"
 ]
 
-# Optional: Package-level imports for convenience
-from config.settings import settings
 
 # Optional: Setup logging for the entire package
 import logging
@@ -57,7 +55,6 @@ def setup_logging(level=logging.INFO):
     )
     console_handler.setFormatter(formatter)
 
-    # Add handler to logger
     logger.addHandler(console_handler)
 
     return logger

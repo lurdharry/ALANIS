@@ -5,20 +5,24 @@ The main FastAPI application that brings everything together.
 This is what runs when you start the server.
 """
 
+
+import logging
+import time
+from contextlib import asynccontextmanager
+
+
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-import logging
-import time
-from contextlib import asynccontextmanager
 
-from config.settings import settings
-from api import API_TITLE, API_DESCRIPTION, API_TAGS
-from api.routers import medical_router
-from api.dependencies import check_dependencies_health
+from src.config import settings
+from src.api.routers import medical_router
+from src.api.dependencies import check_dependencies_health
+from src.config.api import API_DESCRIPTION, API_TAGS, API_TITLE
+
 
 # Configure logging
 logging.basicConfig(
@@ -42,23 +46,19 @@ async def lifespan(app: FastAPI):
     logger.info("🚀 Starting Alanis Healthcare API...")
 
     # Check dependencies health
-    health = check_dependencies_health()
-    for component, status in health.items():
-        logger.info(f"  ✓ {component}: {status}")
+    health_db = check_dependencies_health()
+    for component, status_db in health_db.items():
+        logger.info("  ✓ %s: %d", component, status_db)
 
-    logger.info(f"📍 API running at http://{settings.HOST}:{settings.PORT}")
+    logger.info("📍 API running at http://%s:%d", settings.HOST, settings.PORT)
     logger.info(
-        f"📚 Documentation at http://{settings.HOST}:{settings.PORT}/docs")
+        "📚 Documentation at http://%s:%d/docs", settings.HOST, settings.PORT)
 
-    yield  # Application runs
+    yield
 
     # Shutdown
     logger.info("🛑 Shutting down Alanis Healthcare API...")
 
-
-# ============================================
-# CREATE FASTAPI APP
-# ============================================
 
 app = FastAPI(
     title=API_TITLE,
@@ -104,8 +104,11 @@ async def add_process_time_header(request: Request, call_next):
 
     # Log request
     logger.info(
-        f"{request.method} {request.url.path} - "
-        f"{response.status_code} - {process_time:.3f}s"
+        "%s %s - %d - %.3fs",
+        request.method,
+        request.url.path,
+        response.status_code,
+        process_time,
     )
 
     return response
@@ -152,7 +155,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
     """Handle unexpected exceptions"""
-    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    logger.error("Unhandled exception: %s", exc, exc_info=True)
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -192,16 +195,13 @@ async def health():
     Health check endpoint for monitoring.
     Used by load balancers and monitoring systems.
     """
-    # Check component health
     health_status = check_dependencies_health()
 
-    # Determine overall health
     all_healthy = all(
         status == "healthy" or status == "not configured"
         for status in health_status.values()
     )
 
-    # Return health status
     return {
         "status": "healthy" if all_healthy else "degraded",
         "timestamp": time.time(),
@@ -218,7 +218,7 @@ async def metrics():
     In production, use Prometheus or similar.
     """
     return {
-        "uptime_seconds": time.time(),  # Simplified - track actual start time
+        "uptime_seconds": time.time(),
         "environment": settings.ENVIRONMENT,
         "llm_enabled": settings.ENABLE_LLM,
         "cache_enabled": settings.ENABLE_CACHE,
@@ -267,10 +267,11 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(
-        "api.main:app",
+        "src.api.main:app",
         host=settings.HOST,
         port=settings.PORT,
-        reload=settings.DEBUG,  # Auto-reload in debug mode
+        reload=settings.DEBUG,
         log_level=settings.LOG_LEVEL.lower(),
-        access_log=True
+        access_log=True,
+        workers=1 if settings.DEBUG else settings.WORKERS
     )
