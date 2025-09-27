@@ -4,7 +4,7 @@ LLM caching, and API usage tracking.
 """
 import json
 from typing import List, Dict, Any, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_
@@ -58,7 +58,7 @@ class MedicalRecordCRUD:
                 urgency=urgency,
                 department=department,
                 created_by=created_by,
-                created_at=datetime.utcnow()
+                created_at=datetime.now(timezone.utc)
             )
             db.add(medical_record)
             db.commit()
@@ -94,8 +94,8 @@ class MedicalRecordCRUD:
     @staticmethod
     def count_recent(db: Session, days: int) -> int:
         """Count records created in the last N days"""
-        cutoff_date = datetime.now(
-            datetime.timezone.utc) - timedelta(days=days)
+        cutoff_date = datetime.utcnow(
+        ) - timedelta(days=days)
         return db.query(func.count(MedicalRecord.id)).filter(
             MedicalRecord.created_at >= cutoff_date
         ).scalar() or 0
@@ -103,7 +103,7 @@ class MedicalRecordCRUD:
     @staticmethod
     def get_urgent_cases(db: Session, hours: int = 24) -> List[MedicalRecord]:
         """Get urgent cases from the last N hours - critical for Nigerian emergency response"""
-        cutoff_time = datetime.utcnow() - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
         return db.query(MedicalRecord).filter(
             and_(
                 MedicalRecord.created_at >= cutoff_time,
@@ -184,8 +184,8 @@ class EntityCRUD:
     @staticmethod
     def get_disease_trends(db: Session, days: int) -> Dict[str, int]:
         """Get disease occurrence trends - essential for Nigerian public health monitoring"""
-        cutoff_date = datetime.now(
-            datetime.timezone.utc) - timedelta(days=days)
+        cutoff_date = datetime.utcnow(
+        ) - timedelta(days=days)
 
         # Query for conditions/diseases
         conditions = db.query(
@@ -218,8 +218,8 @@ class EntityCRUD:
         limit: int = 20
     ) -> List[tuple]:
         """Get most commonly prescribed medications - tracks drug usage patterns in Nigeria"""
-        cutoff_date = datetime.now(
-            datetime.timezone.utc) - timedelta(days=days)
+        cutoff_date = datetime.utcnow(
+        ) - timedelta(days=days)
 
         medications = db.query(
             ExtractedEntity.text,
@@ -247,8 +247,8 @@ class EntityCRUD:
     @staticmethod
     def count_condition(db: Session, condition: str, days: int) -> int:
         """Count occurrences of specific conditions - monitors endemic diseases like malaria, typhoid"""
-        cutoff_date = datetime.now(
-            datetime.timezone.utc) - timedelta(days=days)
+        cutoff_date = datetime.utcnow(
+        ) - timedelta(days=days)
 
         return db.query(func.count(ExtractedEntity.id)).join(
             MedicalRecord
@@ -292,7 +292,7 @@ class ClassificationCRUD:
                 confidence=confidence,
                 risk_factors=json.dumps(risk_factors or []),
                 red_flags=json.dumps(red_flags or []),
-                created_at=datetime.utcnow()
+                created_at=datetime.now(timezone.utc)
             )
             db.add(classification)
             db.commit()
@@ -318,7 +318,8 @@ class LLMCacheCRUD:
         max_age_hours: int = 24
     ) -> Optional[Dict]:
         """Get cached LLM response if available and not expired"""
-        cutoff_time = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff_time = datetime.now(timezone.utc) - \
+            timedelta(hours=max_age_hours)
 
         cache_entry = db.query(LLMCache).filter(
             and_(
@@ -352,7 +353,7 @@ class LLMCacheCRUD:
                 completion_tokens=tokens.get(
                     'completion_tokens', 0) if tokens else 0,
                 total_tokens=tokens.get('total_tokens', 0) if tokens else 0,
-                created_at=datetime.utcnow()
+                created_at=datetime.now(timezone.utc)
             )
             db.add(cache_entry)
             db.commit()
@@ -367,8 +368,8 @@ class LLMCacheCRUD:
     @staticmethod
     def get_total_cost(db: Session, days: int) -> float:
         """Calculate total LLM API cost for the period"""
-        cutoff_date = datetime.now(
-            datetime.timezone.utc) - timedelta(days=days)
+        cutoff_date = datetime.utcnow(
+        ) - timedelta(days=days)
 
         # Approximate costs per token (GPT-4 pricing)
         PROMPT_TOKEN_COST = 0.03 / 1000  # $0.03 per 1K prompt tokens
@@ -393,8 +394,8 @@ class LLMCacheCRUD:
     @staticmethod
     def get_cache_statistics(db: Session, days: int) -> Dict[str, Any]:
         """Get comprehensive cache statistics"""
-        cutoff_date = datetime.now(
-            datetime.timezone.utc) - timedelta(days=days)
+        cutoff_date = datetime.utcnow(
+        ) - timedelta(days=days)
 
         # Total calls
         total_calls = db.query(func.count(LLMCache.id)).filter(
@@ -451,7 +452,7 @@ class APIUsageCRUD:
                 status_code=status_code,
                 response_time_ms=response_time_ms,
                 error_message=error_message,
-                created_at=datetime.utcnow()
+                created_at=datetime.now(timezone.utc)
             )
             db.add(usage)
             db.commit()
@@ -468,8 +469,8 @@ class APIUsageCRUD:
         hours: int = 24
     ) -> Dict[str, Any]:
         """Get usage statistics for an API key"""
-        cutoff_time = datetime.now(
-            datetime.timezone.utc) - timedelta(hours=hours)
+        cutoff_time = datetime.utcnow(
+        ) - timedelta(hours=hours)
 
         stats = db.query(
             func.count(APIUsage.id).label('total_requests'),
@@ -496,8 +497,8 @@ class APIUsageCRUD:
         hours: int = 24
     ) -> List[Dict]:
         """Get usage breakdown by endpoint"""
-        cutoff_time = datetime.now(
-            datetime.timezone.utc) - timedelta(hours=hours)
+        cutoff_time = datetime.utcnow(
+        ) - timedelta(hours=hours)
 
         breakdown = db.query(
             APIUsage.endpoint,
@@ -530,8 +531,8 @@ class APIUsageCRUD:
         hours: int = 24
     ) -> List[Dict]:
         """Get hourly distribution of API calls"""
-        cutoff_time = datetime.now(
-            datetime.timezone.utc) - timedelta(hours=hours)
+        cutoff_time = datetime.utcnow(
+        ) - timedelta(hours=hours)
 
         hourly = db.query(
             func.date_trunc('hour', APIUsage.created_at).label('hour'),
@@ -558,8 +559,8 @@ class APIUsageCRUD:
     @staticmethod
     def get_error_rate(db: Session, api_key: str, hours: int = 24) -> float:
         """Get error rate for an API key"""
-        cutoff_time = datetime.now(
-            datetime.timezone.utc) - timedelta(hours=hours)
+        cutoff_time = datetime.utcnow(
+        ) - timedelta(hours=hours)
 
         total = db.query(func.count(APIUsage.id)).filter(
             and_(

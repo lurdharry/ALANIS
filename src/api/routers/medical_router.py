@@ -1,4 +1,3 @@
-# src/api/routers/medical_router.py
 """
 Medical Router with Complete Database Integration
 ==================================================
@@ -329,7 +328,7 @@ async def get_patient_history(
                 {
                     "id": r.id,
                     "date": r.created_at.isoformat(),
-                    "urgency": r.urgency.value if hasattr(r, 'urgency') and r.urgency else None,
+                    "urgency": r.urgency if hasattr(r, 'urgency') and r.urgency else None,
                     "department": r.department if hasattr(r, 'department') else None,
                     "summary": r.summary if hasattr(r, 'summary') else None,
                     "entity_count": len(r.entities) if hasattr(r, 'entities') else 0,
@@ -542,6 +541,7 @@ async def get_medication_usage(
     antibiotics = []
     antihypertensives = []
     antidiabetics = []
+    others = []
 
     for med, count in medications:
         med_lower = med.lower()
@@ -553,6 +553,8 @@ async def get_medication_usage(
             antihypertensives.append({"name": med, "count": count})
         elif any(ad in med_lower for ad in ['metformin', 'glibenclamide', 'insulin']):
             antidiabetics.append({"name": med, "count": count})
+        else:
+            others.append({'name': med, "count": count})
 
     return {
         "period_days": days,
@@ -572,7 +574,8 @@ async def get_medication_usage(
             "antimalarials": antimalarials,
             "antibiotics": antibiotics,
             "antihypertensives": antihypertensives,
-            "antidiabetics": antidiabetics
+            "antidiabetics": antidiabetics,
+            "others": others
         },
         "essential_medicines": {
             "who_list_compliance": "Monitor against WHO Essential Medicines List",
