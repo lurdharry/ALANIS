@@ -1,4 +1,3 @@
-# src/preprocessing/medical_text_cleaner.py
 """
 Medical Text Cleaner Module
 ============================
@@ -10,7 +9,6 @@ import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
-from enum import Enum
 import logging
 
 logger = logging.getLogger(__name__)
@@ -53,10 +51,6 @@ class TextStatistics:
     sections_found: int
     phi_removed: int
 
-
-# ============================================
-# MAIN CLEANER CLASS
-# ============================================
 
 class MedicalTextCleaner:
     """
@@ -284,22 +278,28 @@ class MedicalTextCleaner:
     # ============================================
 
     def _expand_abbreviations(self, text: str) -> Tuple[str, int]:
-        """Expand medical abbreviations"""
         count = 0
-        # Sort by length to handle longer abbreviations first
+        # Sort abbreviations by length to avoid partial replacements
         sorted_abbrevs = sorted(self.abbreviations.items(),
                                 key=lambda x: len(x[0]),
                                 reverse=True)
 
         for abbr, full_form in sorted_abbrevs:
-            # Use word boundaries for accurate matching
             pattern = r'\b' + re.escape(abbr) + r'\b'
 
-            # Count matches before replacement
-            matches = len(re.findall(pattern, text, re.IGNORECASE))
-            if matches > 0:
-                count += matches
-                text = re.sub(pattern, full_form, text, flags=re.IGNORECASE)
+            def replace_preserve_case(match):
+                nonlocal count
+                count += 1
+                word = match.group()
+                if word.isupper():
+                    return full_form.upper()
+                elif word[0].isupper():
+                    return full_form.capitalize()
+                else:
+                    return full_form
+
+            text = re.sub(pattern, replace_preserve_case,
+                          text, flags=re.IGNORECASE)
 
         return text, count
 
@@ -335,31 +335,22 @@ class MedicalTextCleaner:
 
         # Patterns for PHI
         phi_patterns = [
-            # Phone numbers (Nigerian format)
-            (r'\b0[789]0\d{8}\b', '[PHONE]'),
-            (r'\b\+234\d{10}\b', '[PHONE]'),
+            # Nigerian phone numbers (be specific)
+            (r'\b(?:0[789]0|0[812]1)\d{7}\b', '[PHONE]'),
 
-            # Email addresses
-            (r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b', '[EMAIL]'),
+            # Only remove emails that look personal
+            (r'\b[a-z]+[._]?[a-z]+@(?:gmail|yahoo|hotmail)\.com\b', '[EMAIL]'),
 
-            # National ID numbers
-            (r'\b\d{11}\b', '[ID]'),
+            # Only remove full names after specific keywords
+            (r'(?:patient name|name of patient)[\s:]+([A-Z][a-z]+ ){2,}[A-Z][a-z]+', '[NAME]'),
 
-            # Dates of birth (various formats)
-            (r'\b\d{1,2}[/-]\d{1,2}[/-]\d{4}\b', '[DATE]'),
-
-            # Names after certain keywords
-            (r'(?:patient name|name)[\s:]+[A-Z][a-z]+ [A-Z][a-z]+', '[NAME]'),
-
-            # Addresses
-            (r'\b\d+\s+[A-Z][a-z]+\s+(?:Street|Road|Avenue|Close)\b', '[ADDRESS]'),
+            # Keep medical dates but remove potential DOBs
+            (r'(?:dob|date of birth)[\s:]+\d{1,2}[/-]\d{1,2}[/-]\d{4}', '[DOB]'),
         ]
 
         for pattern, replacement in phi_patterns:
-            matches = len(re.findall(pattern, text, re.IGNORECASE))
-            if matches > 0:
-                count += matches
-                text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+            text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+            count += 1
 
         return text, count
 
