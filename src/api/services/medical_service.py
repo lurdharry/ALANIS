@@ -10,8 +10,6 @@ from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-
-# Fixed imports with proper src prefix
 from src.preprocessing.medical_text_cleaner import MedicalTextCleaner
 from src.entity_extraction.medical_entity_extractor import MedicalEntityExtractor
 from src.clinical_nlp.medical_report.clinical_classifier import ClinicalClassifier
@@ -19,35 +17,25 @@ from src.clinical_nlp.llm.medical_llm import MedicalLLM
 
 logger = logging.getLogger(__name__)
 
-# ============================================
-# DATA CLASSES
-# ============================================
-
-
 @dataclass
 class ProcessingResult:
     """Complete result from processing medical text"""
 
-    # Original input
     original_text: str
     cleaned_text: str
 
-    # Extracted data
-    entities: Dict[str, List]  # Changed to match actual output format
+    entities: Dict[str, List]
     sections: Dict[str, str]
 
-    # Classification
     urgency: Optional[str] = None
     department: Optional[str] = None
     risk_factors: List[str] = field(default_factory=list)
     red_flags: List[str] = field(default_factory=list)
 
-    # AI insights (optional)
     ai_diagnosis: Optional[Dict] = None
     ai_treatment: Optional[Dict] = None
     summary: Optional[str] = None
 
-    # Metadata
     processing_time_ms: float = 0.0
     confidence_score: float = 0.0
     warnings: List[str] = field(default_factory=list)
@@ -77,7 +65,6 @@ class ProcessingResult:
             }
         }
 
-
 class MedicalService:
     """
     Main service that orchestrates all NLP components.
@@ -105,11 +92,9 @@ class MedicalService:
         self._cache = {}
 
         logger.info(
-            "MedicalService initialized (LLM: {'enabled' if %s else 'disabled'})", medical_llm)
-
-    # ============================================
-    # MAIN PROCESSING METHOD
-    # ============================================
+            "MedicalService initialized (LLM: %s)",
+            "enabled" if medical_llm else "disabled",
+        )
 
     def process_clinical_text(self,
                               text: str,
@@ -178,7 +163,6 @@ class MedicalService:
             if enable_ai and self.medical_llm:
                 logger.debug("Step 5: Generating AI insights")
 
-                # Only use AI for complex or urgent cases
                 if self._should_use_ai(urgency, len(entities.get('symptoms', []))):
                     symptoms = entities.get('symptoms', [])
                     conditions = entities.get('conditions', [])
@@ -259,7 +243,6 @@ class MedicalService:
     def classify_urgency_only(self, text: str) -> Dict:
         """Classify urgency without full processing."""
         cleaned_text = self.text_cleaner.clean(text)
-        entities = self.entity_extractor.extract(cleaned_text)
         return self.classifier.classify(cleaned_text)
 
     def get_ai_diagnosis(self, text: str) -> Optional[Dict]:
@@ -267,7 +250,6 @@ class MedicalService:
         if not self.medical_llm:
             return {"error": "AI service not configured"}
 
-        # Extract symptoms quickly
         cleaned_text = self.text_cleaner.clean(text)
         entities = self.entity_extractor.extract(cleaned_text)
         symptoms = entities.get('entities', {}).get('symptoms', [])
@@ -294,7 +276,6 @@ class MedicalService:
         Recommend medications for a condition.
         Nigerian context-aware recommendations.
         """
-        # Basic medication recommendations (can be enhanced with database)
         medication_map = {
             'malaria': [
                 {'name': 'Artemether-lumefantrine',
@@ -317,7 +298,6 @@ class MedicalService:
             ]
         }
 
-        # Get base recommendations
         condition_lower = condition.lower()
         recommendations = []
 
@@ -325,14 +305,12 @@ class MedicalService:
             if key in condition_lower:
                 recommendations.extend(meds)
 
-        # Filter based on allergies
         if allergies and recommendations:
             recommendations = [
                 med for med in recommendations
                 if not any(allergy.lower() in med['name'].lower() for allergy in allergies)
             ]
 
-        # Consider age adjustments
         if age and age < 12:
             for med in recommendations:
                 med['pediatric_note'] = 'Adjust dosage for pediatric patient'
@@ -350,14 +328,12 @@ class MedicalService:
 
         summary_parts = []
 
-        # Main complaints
         symptoms = result.get('entities', {}).get('symptoms', [])
         if symptoms:
             symptom_list = [s['text'] if isinstance(
                 s, dict) else s for s in symptoms[:3]]
             summary_parts.append(f"Symptoms: {', '.join(symptom_list)}")
 
-        # Identified conditions
         conditions = result.get('entities', {}).get('conditions', [])
         if conditions:
             condition_list = [c['text'] if isinstance(
@@ -365,30 +341,23 @@ class MedicalService:
             summary_parts.append(
                 f"Conditions found: {', '.join(condition_list)}")
 
-        # Medications
         medications = result.get('entities', {}).get('medications', [])
         if medications:
             med_list = [m['text'] if isinstance(
                 m, dict) else m for m in medications[:3]]
             summary_parts.append(f"Medications: {', '.join(med_list)}")
 
-        # Urgency
         urgency = result.get('urgency', 'ROUTINE')
         if urgency in ['EMERGENCY', 'URGENT']:
             summary_parts.append(
-                "⚠️ URGENCY: %s - Seek immediate medical attention", urgency)
+                f"URGENCY: {urgency} - Seek immediate medical attention")
         else:
             summary_parts.append(f"Urgency level: {urgency}")
 
-        # Department
         department = result.get('department', 'GENERAL')
         summary_parts.append(f"Recommended department: {department}")
 
         return "\n".join(summary_parts)
-
-    # ============================================
-    # UTILITY METHODS
-    # ============================================
 
     def _should_use_ai(self, urgency: str, entity_count: int) -> bool:
         """Determine if AI should be used based on case complexity."""
@@ -396,7 +365,6 @@ class MedicalService:
         if urgency in ['EMERGENCY', 'URGENT', 'HIGH']:
             return True
 
-        # Use AI for complex cases (many entities)
         if entity_count > 3:
             return True
 
@@ -412,7 +380,6 @@ class MedicalService:
         if len(text) > 10000:
             warnings.append("Text very long - processing may be slow")
 
-        # Check for medical content
         medical_keywords = ['patient', 'symptom', 'diagnosis', 'treatment', 'medication',
                             'fever', 'pain', 'malaria', 'typhoid']
         if not any(keyword in text.lower() for keyword in medical_keywords):

@@ -12,13 +12,12 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-
 class UrgencyLevel(Enum):
     """Triage urgency levels"""
-    CRITICAL = "critical"        # Immediate attention (minutes)
-    URGENT = "urgent"           # Soon (< 2 hours)
-    SEMI_URGENT = "semi_urgent"  # Same day
-    ROUTINE = "routine"         # Regular appointment
+    CRITICAL = "critical"
+    URGENT = "urgent"
+    SEMI_URGENT = "semi_urgent"
+    ROUTINE = "routine"
 
     def time_to_treatment(self) -> str:
         """Get recommended time to treatment"""
@@ -29,7 +28,6 @@ class UrgencyLevel(Enum):
             UrgencyLevel.ROUTINE: "Scheduled appointment"
         }
         return times.get(self, "Unknown")
-
 
 class Department(Enum):
     """Hospital departments for patient routing"""
@@ -42,11 +40,6 @@ class Department(Enum):
     CARDIOLOGY = "cardiology"
     RESPIRATORY = "respiratory"
     OUTPATIENT = "outpatient"
-
-
-# ============================================
-# DATA CLASSES
-# ============================================
 
 @dataclass
 class ClinicalClassification:
@@ -76,12 +69,18 @@ class ClinicalClassification:
         """Check if case needs immediate attention"""
         return self.urgency in [UrgencyLevel.CRITICAL, UrgencyLevel.URGENT]
 
-
 class ClinicalClassifier:
     """
     Classifies clinical reports for triage and routing.
     Uses rule-based approach optimized for Nigerian healthcare.
     """
+
+    _SERVICE_URGENCY = {
+        UrgencyLevel.CRITICAL: "EMERGENCY",
+        UrgencyLevel.URGENT: "URGENT",
+        UrgencyLevel.SEMI_URGENT: "HIGH",
+        UrgencyLevel.ROUTINE: "ROUTINE",
+    }
 
     def __init__(self):
         """Initialize with Nigerian healthcare rules"""
@@ -93,51 +92,36 @@ class ClinicalClassifier:
     def _init_urgency_rules(self):
         """Initialize urgency classification rules"""
 
-        # Critical conditions (immediate attention)
         self.critical_keywords = {
-            # Cardiovascular emergencies
             "chest pain", "heart attack", "cardiac arrest",
             "no pulse", "unresponsive",
 
-            # Respiratory emergencies
             "not breathing", "respiratory arrest", "severe dyspnea",
             "stridor", "cyanosis",
 
-            # Neurological emergencies
             "unconscious", "seizure", "convulsion", "stroke",
             "altered mental status",
 
-            # Trauma
             "severe bleeding", "major trauma", "gunshot", "stab wound",
 
-            # Obstetric emergencies
             "eclampsia", "cord prolapse", "postpartum hemorrhage",
 
-            # Severe infections
             "sepsis", "septic shock", "meningitis",
 
-            # Others
             "anaphylaxis", "severe dehydration", "shock"
         }
 
-        # Urgent conditions (within 2 hours)
         self.urgent_keywords = {
-            # Infections
             "high fever", "severe malaria", "complicated malaria",
 
-            # Pain
             "severe pain", "acute abdomen",
 
-            # Respiratory
             "difficulty breathing", "acute asthma",
 
-            # GI
             "persistent vomiting", "bloody stool", "hematemesis",
 
-            # Pregnancy
             "vaginal bleeding in pregnancy", "preterm labor",
 
-            # Others
             "diabetic ketoacidosis", "acute psychosis", "suicidal",
 
             "cerebral malaria", "yellow fever", "lassa fever",
@@ -146,7 +130,6 @@ class ClinicalClassifier:
             "sickle cell crisis", "vaso-occlusive crisis"
         }
 
-        # Semi-urgent conditions (same day)
         self.semi_urgent_keywords = {
             "moderate pain", "persistent fever", "dehydration",
             "suspected fracture", "wound", "moderate bleeding"
@@ -247,61 +230,52 @@ class ClinicalClassifier:
 
         text_lower = text.lower()
 
-        # Determine urgency
         urgency, urgency_reason = self._classify_urgency(text_lower)
 
-        # Determine department
         department = self._classify_department(text_lower, patient_age)
 
-        # Check for red flags
         red_flags = self._check_red_flags(text_lower)
 
-        # Identify risk factors
         risk_factors = self._identify_risk_factors(text_lower, patient_age)
 
-        # Generate recommendations
         recommendations = self._generate_recommendations(
             urgency, department, red_flags, risk_factors
         )
 
-        # Calculate confidence
         confidence = self._calculate_confidence(
             text_lower, urgency, department, red_flags
         )
-        urgency_map = {
-            'critical': 'EMERGENCY',
-            'urgent': 'URGENT',
-            'semi_urgent': 'HIGH',
-            'routine': 'ROUTINE'
-        }
 
         classification = ClinicalClassification(
-            urgency=urgency.value.upper(),
-            department=department.value.upper(),
+            urgency=urgency,
+            department=department,
             confidence=confidence,
             risk_factors=risk_factors,
             red_flags=red_flags,
             recommendations=recommendations,
-            reason=urgency_reason
-
+            reason=urgency_reason,
         )
 
-        logger.info(
-            "Classified as %s urgency, route to %f", urgency.value, department.value)
+        result = classification.to_dict()
+        result["urgency"] = self._SERVICE_URGENCY[urgency]
+        result["department"] = department.value.upper()
 
-        return classification.to_dict()
+        logger.info(
+            "Classified as %s urgency, route to %s",
+            urgency.value,
+            department.value,
+        )
+
+        return result
 
     def _classify_department(self, text: str, patient_age: Optional[int]) -> Department:
         """Classify appropriate department"""
 
-        # Check age-based routing first
         if patient_age:
             if patient_age < 18:
-                # Check if pediatric condition
                 if any(word in text for word in ["immunization", "growth", "developmental"]):
                     return Department.PEDIATRICS
 
-        # Score each department
         department_scores = {}
 
         for dept, keywords in self.department_keywords.items():
@@ -309,11 +283,9 @@ class ClinicalClassifier:
             if score > 0:
                 department_scores[dept] = score
 
-        # Return highest scoring department
         if department_scores:
             return max(department_scores, key=department_scores.get)
 
-        # Default to general medicine
         return Department.GENERAL_MEDICINE
 
     def _check_red_flags(self, text: str) -> List[str]:
@@ -322,10 +294,8 @@ class ClinicalClassifier:
         detected_red_flags = []
 
         for condition, symptoms in self.red_flags.items():
-            # Count how many symptoms are present
             present_symptoms = [s for s in symptoms if s in text]
 
-            # If multiple symptoms of same condition, it's a red flag
             if len(present_symptoms) >= 2:
                 detected_red_flags.append(
                     f"{condition}: {', '.join(present_symptoms)}"
@@ -340,12 +310,10 @@ class ClinicalClassifier:
 
         risk_factors = []
 
-        # Check text-based risk factors
         for factor, keywords in self.risk_factor_keywords.items():
             if any(keyword in text for keyword in keywords):
                 risk_factors.append(factor)
 
-        # Check age-based risk factors
         if patient_age:
             if patient_age < 1:
                 risk_factors.append("infant")
@@ -365,7 +333,6 @@ class ClinicalClassifier:
 
         recommendations = []
 
-        # Urgency-based recommendations
         if urgency == UrgencyLevel.CRITICAL:
             recommendations.append("Immediate medical attention required")
             recommendations.append("Activate emergency response")
@@ -374,19 +341,16 @@ class ClinicalClassifier:
             recommendations.append("Urgent evaluation needed")
             recommendations.append("Monitor vital signs")
 
-        # Red flag recommendations
         if red_flags:
             recommendations.append("Red flags detected - expedite care")
             if any("meningitis" in flag for flag in red_flags):
                 recommendations.append("Isolate patient - possible meningitis")
 
-        # Department-specific recommendations
         if department == Department.INFECTIOUS_DISEASE:
             recommendations.append("Use infection control precautions")
         elif department == Department.OBSTETRICS:
             recommendations.append("Ensure obstetric team availability")
 
-        # Risk factor recommendations
         if "pregnancy" in risk_factors:
             recommendations.append("Consider obstetric consultation")
         if "infant" in risk_factors or "elderly" in risk_factors:
@@ -401,45 +365,37 @@ class ClinicalClassifier:
                               red_flags: List[str]) -> float:
         """Calculate classification confidence"""
 
-        confidence = 0.5  # Base confidence
+        confidence = 0.5
 
-        # Increase for clear urgency indicators
         if urgency in [UrgencyLevel.CRITICAL, UrgencyLevel.URGENT]:
             confidence += 0.2
 
-        # Increase for red flags
         if red_flags:
             confidence += 0.15
 
-        # Increase for text length (more information)
         if len(text) > 100:
             confidence += 0.1
 
-        # Increase if department clearly matches
         if department != Department.GENERAL_MEDICINE:
             confidence += 0.05
 
-        return min(confidence, 1.0)  # Cap at 1.0
+        return min(confidence, 1.0)
 
-    def _classify_urgency(self, text: str):  # Removed type hint for compatibility
+    def _classify_urgency(self, text: str):
         """Classify urgency level - compatible with Python < 3.10"""
 
-        # Check critical conditions first
         for keyword in self.critical_keywords:
             if keyword in text:
                 return UrgencyLevel.CRITICAL, f"Critical condition: {keyword}"
 
-        # Check urgent conditions
         for keyword in self.urgent_keywords:
             if keyword in text:
                 return UrgencyLevel.URGENT, f"Urgent condition: {keyword}"
 
-        # Check semi-urgent conditions
         for keyword in self.semi_urgent_keywords:
             if keyword in text:
                 return UrgencyLevel.SEMI_URGENT, f"Semi-urgent: {keyword}"
 
-        # Default to routine
         return UrgencyLevel.ROUTINE, "No urgent conditions detected"
 
     def _score_urgency(self, text: str) -> dict:
@@ -451,15 +407,12 @@ class ClinicalClassifier:
             UrgencyLevel.ROUTINE: 0
         }
 
-        # Critical gets highest weight
         for keyword in self.critical_keywords:
             if keyword in text:
                 scores[UrgencyLevel.CRITICAL] += 10
 
-        # Urgent gets medium weight
         for keyword in self.urgent_keywords:
             if keyword in text:
                 scores[UrgencyLevel.URGENT] += 5
 
-        # Return level with highest score
         return max(scores, key=scores.get)
