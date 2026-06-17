@@ -13,23 +13,16 @@ from .medical_text_cleaner import (
     TextStatistics
 )
 
-# Define what's available when someone imports from preprocessing
 __all__ = [
-    "MedicalTextCleaner",   # Main cleaning class
-    "TextSection",          # Data class for text sections
-    "CleaningOptions",      # Configuration for cleaning process
-    "TextStatistics",       # Statistics about cleaned text
-    "clean_medical_text",   # Convenience function
-    "extract_sections",     # Convenience function
+    "MedicalTextCleaner",
+    "TextSection",
+    "CleaningOptions",
+    "TextStatistics",
+    "clean_medical_text",
+    "extract_sections",
 ]
 
-# Package version
 __version__ = "1.0.0"
-
-# ============================================
-# CONVENIENCE FUNCTIONS
-# ============================================
-
 
 def clean_medical_text(
     text: str,
@@ -63,7 +56,6 @@ def clean_medical_text(
         remove_phi=remove_phi
     )
 
-
 def extract_sections(text: str) -> dict:
     """
     Extract standard medical document sections from text
@@ -83,11 +75,5 @@ def extract_sections(text: str) -> dict:
     cleaner = MedicalTextCleaner()
     return cleaner.extract_sections(text)
 
-
-# ============================================
-# PACKAGE INITIALIZATION
-# ============================================
-
-# Log package import for debugging
 logger = logging.getLogger(__name__)
 logger.debug(f"Preprocessing package v{__version__} initialized")

@@ -1,4 +1,3 @@
-# src/clinical_nlp/medical_report/__init__.py
 """
 Medical Report Analysis Module
 ===============================

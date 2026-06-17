@@ -1,5 +1,4 @@
 
-# API metadata for documentation
 API_TITLE = "Alanis Healthcare NLP API"
 API_DESCRIPTION = """
 ## Medical NLP API for Nigerian Healthcare
@@ -17,7 +16,6 @@ This API provides:
 - Supports offline operation for core features
 """
 
-# API tags for endpoint grouping
 API_TAGS = [
     {
         "name": "health",

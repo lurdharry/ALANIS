@@ -1,4 +1,3 @@
-# src/__init__.py
 """
 Clinical Data Processing System
 ============================
@@ -20,7 +19,6 @@ __version__ = "1.0.0"
 __author__ = "Lurdharry"
 __email__ = "azeezhammed57@gmail.com"
 
-# Package metadata
 __all__ = [
     "preprocessing",
     "entity_extraction",
@@ -29,26 +27,18 @@ __all__ = [
     "config"
 ]
 
-
-# Optional: Setup logging for the entire package
 import logging
 import sys
-
-# Configure package-level logger
-
 
 def setup_logging(level=logging.INFO):
     """Setup logging configuration for the Alanis package"""
 
-    # Create logger
     logger = logging.getLogger('alanis')
     logger.setLevel(level)
 
-    # Create console handler
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(level)
 
-    # Create formatter
     formatter = logging.Formatter(
         '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
         datefmt='%Y-%m-%d %H:%M:%S'
@@ -59,6 +49,4 @@ def setup_logging(level=logging.INFO):
 
     return logger
 
-
-# Initialize package logger
 logger = setup_logging()

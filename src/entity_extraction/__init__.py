@@ -1,4 +1,3 @@
-# src/entity_extraction/__init__.py
 """
 Medical Entity Extraction Package
 ==================================
@@ -14,11 +13,10 @@ from .medical_entity_extractor import (
     ExtractionResult
 )
 
-# Define public API - export all classes that users need
 __all__ = [
-    "MedicalEntityExtractor",  # Main extractor class
-    "MedicalEntity",           # Entity data class
-    "EntityType",              # Entity type enum
-    "EntityRelation",          # Relationships between entities
-    "ExtractionResult"         # Complete extraction results
+    "MedicalEntityExtractor",
+    "MedicalEntity",
+    "EntityType",
+    "EntityRelation",
+    "ExtractionResult"
 ]

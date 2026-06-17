@@ -13,20 +13,14 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-
-# ============================================
-# DATA CLASSES
-# ============================================
-
 @dataclass
 class TextSection:
     """Represents a section of a medical document"""
-    name: str           # Section name (e.g., "chief_complaint")
-    content: str        # Section text content
-    start_pos: int      # Starting position in original text
-    end_pos: int        # Ending position in original text
-    confidence: float   # Confidence in section detection (0-1)
-
+    name: str
+    content: str
+    start_pos: int
+    end_pos: int
+    confidence: float
 
 @dataclass
 class CleaningOptions:
@@ -36,9 +30,8 @@ class CleaningOptions:
     normalize_nigerian_terms: bool = True
     fix_typos: bool = True
     remove_extra_spaces: bool = True
-    remove_phi: bool = True  # Personal Health Information
-    preserve_structure: bool = False  # Keep paragraphs/formatting
-
+    remove_phi: bool = True
+    preserve_structure: bool = False
 
 @dataclass
 class TextStatistics:
@@ -50,7 +43,6 @@ class TextStatistics:
     nigerian_terms_normalized: int
     sections_found: int
     phi_removed: int
-
 
 class MedicalTextCleaner:
     """
@@ -64,16 +56,11 @@ class MedicalTextCleaner:
         self._initialize_nigerian_terms()
         self._initialize_typo_corrections()
         self._initialize_section_patterns()
-        self.stats = None  # Will store cleaning statistics
-
-    # ============================================
-    # INITIALIZATION METHODS
-    # ============================================
+        self.stats = None
 
     def _initialize_abbreviations(self):
         """Common medical abbreviations in Nigerian healthcare"""
         self.abbreviations = {
-            # Examination & History
             "pt": "patient",
             "pts": "patients",
             "hx": "history",
@@ -82,21 +69,18 @@ class MedicalTextCleaner:
             "c/o": "complains of",
             "o/e": "on examination",
 
-            # Vital Signs
             "bp": "blood pressure",
             "hr": "heart rate",
             "rr": "respiratory rate",
             "temp": "temperature",
             "spo2": "oxygen saturation",
 
-            # Diagnosis & Treatment
             "dx": "diagnosis",
             "ddx": "differential diagnosis",
             "rx": "prescription",
             "tx": "treatment",
             "mx": "management",
 
-            # Laboratory
             "fbc": "full blood count",
             "lft": "liver function test",
             "rft": "renal function test",
@@ -104,14 +88,12 @@ class MedicalTextCleaner:
             "fbs": "fasting blood sugar",
             "mp": "malaria parasite",
 
-            # Nigerian Specific
             "ors": "oral rehydration solution",
             "act": "artemisinin combination therapy",
             "art": "antiretroviral therapy",
             "dots": "directly observed treatment short-course",
             "pmtct": "prevention of mother to child transmission",
 
-            # Time
             "od": "once daily",
             "bd": "twice daily",
             "tid": "three times daily",
@@ -123,20 +105,17 @@ class MedicalTextCleaner:
     def _initialize_nigerian_terms(self):
         """Nigerian local medical terms and their standard equivalents"""
         self.nigerian_terms = {
-            # Common local disease names
             "apollo": "acute hemorrhagic conjunctivitis",
             "jedi jedi": "hemorrhoids",
             "iba": "malaria",
             "yellow fever": "yellow fever",
             "black water fever": "severe malaria with hemoglobinuria",
 
-            # Symptoms in local parlance
             "body dey hot": "fever",
             "belle dey run": "diarrhea",
             "body no correct": "malaise",
             "head dey turn me": "dizziness",
 
-            # Local medication names
             "alabukun": "aspirin caffeine compound",
             "agbo": "herbal mixture",
             "gbogbonise": "herbal medicine",
@@ -206,10 +185,6 @@ class MedicalTextCleaner:
             ],
         }
 
-    # ============================================
-    # MAIN CLEANING METHOD
-    # ============================================
-
     def clean(self, text: str, options: Optional[CleaningOptions] = None) -> str:
         """
         Main method to clean medical text
@@ -224,11 +199,9 @@ class MedicalTextCleaner:
         if not text:
             return ""
 
-        # Use default options if none provided
         if options is None:
             options = CleaningOptions()
 
-        # Initialize statistics
         self.stats = TextStatistics(
             original_length=len(text),
             cleaned_length=0,
@@ -239,7 +212,6 @@ class MedicalTextCleaner:
             phi_removed=0
         )
 
-        # Apply cleaning steps in order
         if options.lowercase:
             text = text.lower()
 
@@ -262,10 +234,8 @@ class MedicalTextCleaner:
         if options.remove_extra_spaces:
             text = self._normalize_whitespace(text, options.preserve_structure)
 
-        # Fix encoding issues
         text = self._fix_encoding(text)
 
-        # Update final statistics
         self.stats.cleaned_length = len(text)
 
         logger.info(
@@ -273,13 +243,8 @@ class MedicalTextCleaner:
 
         return text.strip()
 
-    # ============================================
-    # CLEANING METHODS
-    # ============================================
-
     def _expand_abbreviations(self, text: str) -> Tuple[str, int]:
         count = 0
-        # Sort abbreviations by length to avoid partial replacements
         sorted_abbrevs = sorted(self.abbreviations.items(),
                                 key=lambda x: len(x[0]),
                                 reverse=True)
@@ -310,7 +275,6 @@ class MedicalTextCleaner:
         for local_term, standard_term in self.nigerian_terms.items():
             if local_term in text.lower():
                 count += text.lower().count(local_term)
-                # Case-insensitive replacement
                 pattern = re.compile(re.escape(local_term), re.IGNORECASE)
                 text = pattern.sub(standard_term, text)
 
@@ -333,18 +297,13 @@ class MedicalTextCleaner:
         """Remove potential Personal Health Information"""
         count = 0
 
-        # Patterns for PHI
         phi_patterns = [
-            # Nigerian phone numbers (be specific)
             (r'\b(?:0[789]0|0[812]1)\d{7}\b', '[PHONE]'),
 
-            # Only remove emails that look personal
             (r'\b[a-z]+[._]?[a-z]+@(?:gmail|yahoo|hotmail)\.com\b', '[EMAIL]'),
 
-            # Only remove full names after specific keywords
             (r'(?:patient name|name of patient)[\s:]+([A-Z][a-z]+ ){2,}[A-Z][a-z]+', '[NAME]'),
 
-            # Keep medical dates but remove potential DOBs
             (r'(?:dob|date of birth)[\s:]+\d{1,2}[/-]\d{1,2}[/-]\d{4}', '[DOB]'),
         ]
 
@@ -357,19 +316,15 @@ class MedicalTextCleaner:
     def _normalize_whitespace(self, text: str, preserve_structure: bool) -> str:
         """Normalize whitespace in text"""
         if preserve_structure:
-            # Keep paragraph breaks
-            # Normalize spaces within lines
             text = re.sub(r'[ \t]+', ' ', text)
-            text = re.sub(r'\n{3,}', '\n\n', text)  # Max 2 newlines
+            text = re.sub(r'\n{3,}', '\n\n', text)
         else:
-            # Collapse all whitespace
             text = re.sub(r'\s+', ' ', text)
 
         return text
 
     def _fix_encoding(self, text: str) -> str:
         """Fix common encoding issues"""
-        # Common encoding errors from copy-paste
         replacements = {
             'â€™': "'",
             'â€œ': '"',
@@ -386,14 +341,9 @@ class MedicalTextCleaner:
         for bad, good in replacements.items():
             text = text.replace(bad, good)
 
-        # Normalize unicode
         text = unicodedata.normalize('NFKD', text)
 
         return text
-
-    # ============================================
-    # SECTION EXTRACTION
-    # ============================================
 
     def extract_sections(self, text: str) -> Dict[str, str]:
         """
@@ -408,7 +358,6 @@ class MedicalTextCleaner:
         sections = {}
         text_lower = text.lower()
 
-        # Find all section headers and positions
         section_positions = []
 
         for section_name, patterns in self.section_patterns.items():
@@ -420,44 +369,32 @@ class MedicalTextCleaner:
                         'end': match.end()
                     })
 
-        # Sort by position
         section_positions.sort(key=lambda x: x['start'])
 
-        # Extract content between sections
         for i, section in enumerate(section_positions):
             start = section['end']
 
-            # Find end (start of next section or end of text)
             if i < len(section_positions) - 1:
                 end = section_positions[i + 1]['start']
             else:
                 end = len(text)
 
-            # Extract and clean content
             content = text[start:end].strip()
-            # Remove leading punctuation
             content = re.sub(r'^[:;\-\s]+', '', content)
 
-            # Store section
             section_name = section['name']
             if section_name in sections:
                 sections[section_name] += '\n' + content
             else:
                 sections[section_name] = content
 
-        # If no sections found, treat as unstructured
         if not sections:
             sections['unstructured'] = text
 
-        # Update statistics
         if self.stats:
             self.stats.sections_found = len(sections)
 
         return sections
-
-    # ============================================
-    # UTILITY METHODS
-    # ============================================
 
     def get_statistics(self) -> Optional[TextStatistics]:
         """Get statistics from last cleaning operation"""
@@ -475,28 +412,23 @@ class MedicalTextCleaner:
         """
         warnings = []
 
-        # Check for empty text
         if not text or not text.strip():
             warnings.append("Text is empty")
             return warnings
 
-        # Check for too short text
         if len(text) < 10:
             warnings.append("Text is very short (< 10 characters)")
 
-        # Check for non-medical content
         medical_keywords = ['patient', 'diagnosis',
                             'treatment', 'symptoms', 'examination']
         if not any(keyword in text.lower() for keyword in medical_keywords):
             warnings.append("Text may not contain medical content")
 
-        # Check for excessive special characters
         special_char_ratio = len(re.findall(
             r'[^a-zA-Z0-9\s]', text)) / len(text)
         if special_char_ratio > 0.3:
             warnings.append("Text contains many special characters")
 
-        # Check for potential corruption
         if text.count('�') > 0:
             warnings.append("Text contains corrupted characters")
 
