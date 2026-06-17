@@ -2,6 +2,7 @@
 All database operations for medical records, entities, classifications,
 LLM caching, and API usage tracking.
 """
+import hashlib
 import json
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta, timezone
@@ -10,23 +11,23 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.exc import IntegrityError
 
-
 from src.database.models import (
     MedicalRecord,
     ExtractedEntity,
     Classification,
     LLMCache,
     APIUsage,
-    Patient
+    Patient,
+    UrgencyLevel,
 )
-
 
 logger = logging.getLogger(__name__)
 
-# =====================================================
-# Medical Record CRUD
-# =====================================================
+URGENT_LEVELS = (UrgencyLevel.EMERGENCY.value, UrgencyLevel.URGENT.value)
 
+def _hash_prompt(prompt: str) -> str:
+    """Return a stable hash for an LLM prompt (used as the cache key)."""
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 class MedicalRecordCRUD:
     """CRUD operations for medical records"""
@@ -94,8 +95,7 @@ class MedicalRecordCRUD:
     @staticmethod
     def count_recent(db: Session, days: int) -> int:
         """Count records created in the last N days"""
-        cutoff_date = datetime.utcnow(
-        ) - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
         return db.query(func.count(MedicalRecord.id)).filter(
             MedicalRecord.created_at >= cutoff_date
         ).scalar() or 0
@@ -107,21 +107,11 @@ class MedicalRecordCRUD:
         return db.query(MedicalRecord).filter(
             and_(
                 MedicalRecord.created_at >= cutoff_time,
-                or_(
-                    MedicalRecord.urgency == 'EMERGENCY',
-                    MedicalRecord.urgency == 'URGENT',
-                    MedicalRecord.urgency == 'critical',
-                    MedicalRecord.urgency == 'urgent'
-                )
+                func.upper(MedicalRecord.urgency).in_(URGENT_LEVELS)
             )
         ).order_by(
             desc(MedicalRecord.created_at)
         ).all()
-
-# =====================================================
-# Entity CRUD
-# =====================================================
-
 
 class EntityCRUD:
     """CRUD operations for extracted entities"""
@@ -135,7 +125,7 @@ class EntityCRUD:
         """Bulk create entities for a medical record"""
         created_count = 0
 
-        TYPE_MAPPING = {
+        type_mapping = {
             'symptoms': 'SYMPTOM',
             'conditions': 'CONDITION',
             'medications': 'MEDICATION',
@@ -147,7 +137,7 @@ class EntityCRUD:
         }
 
         for entity_type, items in entities.items():
-            db_entity_type = TYPE_MAPPING.get(entity_type, entity_type.upper())
+            db_entity_type = type_mapping.get(entity_type, entity_type.upper())
 
             for item in items:
                 try:
@@ -184,10 +174,8 @@ class EntityCRUD:
     @staticmethod
     def get_disease_trends(db: Session, days: int) -> Dict[str, int]:
         """Get disease occurrence trends - essential for Nigerian public health monitoring"""
-        cutoff_date = datetime.utcnow(
-        ) - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
-        # Query for conditions/diseases
         conditions = db.query(
             ExtractedEntity.text,
             func.count(ExtractedEntity.id).label('count')
@@ -209,7 +197,7 @@ class EntityCRUD:
             desc('count')
         ).all()
 
-        return {"condition": count for condition, count in conditions}
+        return {condition: count for condition, count in conditions}
 
     @staticmethod
     def get_common_medications(
@@ -218,8 +206,7 @@ class EntityCRUD:
         limit: int = 20
     ) -> List[tuple]:
         """Get most commonly prescribed medications - tracks drug usage patterns in Nigeria"""
-        cutoff_date = datetime.utcnow(
-        ) - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
         medications = db.query(
             ExtractedEntity.text,
@@ -246,9 +233,11 @@ class EntityCRUD:
 
     @staticmethod
     def count_condition(db: Session, condition: str, days: int) -> int:
-        """Count occurrences of specific conditions - monitors endemic diseases like malaria, typhoid"""
-        cutoff_date = datetime.utcnow(
-        ) - timedelta(days=days)
+        """Count occurrences of a condition.
+
+        Monitors endemic diseases such as malaria and typhoid.
+        """
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
         return db.query(func.count(ExtractedEntity.id)).join(
             MedicalRecord
@@ -264,11 +253,6 @@ class EntityCRUD:
                 )
             )
         ).scalar() or 0
-
-# =====================================================
-# Classification CRUD
-# =====================================================
-
 
 class ClassificationCRUD:
     """CRUD operations for classifications"""
@@ -303,11 +287,6 @@ class ClassificationCRUD:
             logger.error("Failed to create classification: %s", e)
             raise
 
-# =====================================================
-# LLM Cache CRUD
-# =====================================================
-
-
 class LLMCacheCRUD:
     """CRUD operations for LLM response caching - saves costs for resource-constrained settings"""
 
@@ -323,14 +302,17 @@ class LLMCacheCRUD:
 
         cache_entry = db.query(LLMCache).filter(
             and_(
-                LLMCache.prompt == prompt,
+                LLMCache.prompt_hash == _hash_prompt(prompt),
                 LLMCache.created_at >= cutoff_time
             )
         ).first()
 
         if cache_entry:
+            cache_entry.hits = (cache_entry.hits or 0) + 1
+            db.commit()
             logger.info("Cache hit for prompt (ID: %s)", cache_entry.id)
-            return json.loads(cache_entry.response) if isinstance(cache_entry.response, str) else cache_entry.response
+            response = cache_entry.response
+            return json.loads(response) if isinstance(response, str) else response
 
         return None
 
@@ -342,20 +324,37 @@ class LLMCacheCRUD:
         model_name: str = "gpt-4",
         tokens: Dict[str, int] = None
     ) -> LLMCache:
-        """Save LLM response to cache"""
+        """Save (or refresh) an LLM response in the cache.
+
+        Keyed on (prompt_hash, model_name) to honour the table's unique
+        constraint: a repeated prompt updates the existing row instead of
+        attempting a duplicate insert.
+        """
+        prompt_hash = _hash_prompt(prompt)
+        serialized = json.dumps(response) if not isinstance(
+            response, str) else response
+        tokens = tokens or {}
+
         try:
-            cache_entry = LLMCache(
-                prompt=prompt,
-                response=json.dumps(response) if not isinstance(
-                    response, str) else response,
-                model_name=model_name,
-                prompt_tokens=tokens.get('prompt_tokens', 0) if tokens else 0,
-                completion_tokens=tokens.get(
-                    'completion_tokens', 0) if tokens else 0,
-                total_tokens=tokens.get('total_tokens', 0) if tokens else 0,
-                created_at=datetime.now(timezone.utc)
-            )
-            db.add(cache_entry)
+            cache_entry = db.query(LLMCache).filter_by(
+                prompt_hash=prompt_hash, model_name=model_name
+            ).first()
+
+            if cache_entry is None:
+                cache_entry = LLMCache(
+                    prompt=prompt,
+                    prompt_hash=prompt_hash,
+                    model_name=model_name,
+                )
+                db.add(cache_entry)
+
+            cache_entry.response = serialized
+            cache_entry.prompt_tokens = tokens.get('prompt_tokens', 0)
+            cache_entry.completion_tokens = tokens.get('completion_tokens', 0)
+            cache_entry.total_tokens = tokens.get('total_tokens', 0)
+            cache_entry.hits = 0
+            cache_entry.created_at = datetime.now(timezone.utc)
+
             db.commit()
             db.refresh(cache_entry)
             logger.info("Cached LLM response (ID: %s)", cache_entry.id)
@@ -368,12 +367,10 @@ class LLMCacheCRUD:
     @staticmethod
     def get_total_cost(db: Session, days: int) -> float:
         """Calculate total LLM API cost for the period"""
-        cutoff_date = datetime.utcnow(
-        ) - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
-        # Approximate costs per token (GPT-4 pricing)
-        PROMPT_TOKEN_COST = 0.03 / 1000  # $0.03 per 1K prompt tokens
-        COMPLETION_TOKEN_COST = 0.06 / 1000  # $0.06 per 1K completion tokens
+        PROMPT_TOKEN_COST = 0.03 / 1000
+        COMPLETION_TOKEN_COST = 0.06 / 1000
 
         result = db.query(
             func.sum(LLMCache.prompt_tokens).label('total_prompt'),
@@ -393,40 +390,31 @@ class LLMCacheCRUD:
 
     @staticmethod
     def get_cache_statistics(db: Session, days: int) -> Dict[str, Any]:
-        """Get comprehensive cache statistics"""
-        cutoff_date = datetime.utcnow(
-        ) - timedelta(days=days)
+        """Get comprehensive cache statistics.
 
-        # Total calls
-        total_calls = db.query(func.count(LLMCache.id)).filter(
-            LLMCache.created_at >= cutoff_date
-        ).scalar() or 0
+        Each cache row represents exactly one real LLM API call (a miss); the
+        ``hits`` counter on each row records how many times that response was
+        subsequently served from cache. Total requests = misses + hits.
+        """
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
-        # Get unique prompts to estimate cache hits
-        unique_prompts = db.query(
-            LLMCache.prompt,
-            func.count(LLMCache.id).label('count')
+        result = db.query(
+            func.count(LLMCache.id).label('misses'),
+            func.coalesce(func.sum(LLMCache.hits), 0).label('hits'),
         ).filter(
             LLMCache.created_at >= cutoff_date
-        ).group_by(
-            LLMCache.prompt
-        ).having(
-            func.count(LLMCache.id) > 1
-        ).all()
+        ).first()
 
-        cache_hits = sum(count - 1 for _, count in unique_prompts)
+        miss_count = result.misses or 0
+        cache_hits = int(result.hits or 0)
+        total_requests = miss_count + cache_hits
 
         return {
-            'total_calls': total_calls,
+            'total_calls': total_requests,
             'cache_hits': cache_hits,
-            'hit_rate': cache_hits / total_calls if total_calls > 0 else 0,
+            'hit_rate': cache_hits / total_requests if total_requests > 0 else 0,
             'total_cost': LLMCacheCRUD.get_total_cost(db, days)
         }
-
-# =====================================================
-# API Usage CRUD
-# =====================================================
-
 
 class APIUsageCRUD:
     """CRUD operations for API usage tracking"""
@@ -469,8 +457,7 @@ class APIUsageCRUD:
         hours: int = 24
     ) -> Dict[str, Any]:
         """Get usage statistics for an API key"""
-        cutoff_time = datetime.utcnow(
-        ) - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         stats = db.query(
             func.count(APIUsage.id).label('total_requests'),
@@ -497,8 +484,7 @@ class APIUsageCRUD:
         hours: int = 24
     ) -> List[Dict]:
         """Get usage breakdown by endpoint"""
-        cutoff_time = datetime.utcnow(
-        ) - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         breakdown = db.query(
             APIUsage.endpoint,
@@ -531,8 +517,7 @@ class APIUsageCRUD:
         hours: int = 24
     ) -> List[Dict]:
         """Get hourly distribution of API calls"""
-        cutoff_time = datetime.utcnow(
-        ) - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         hourly = db.query(
             func.date_trunc('hour', APIUsage.created_at).label('hour'),
@@ -559,8 +544,7 @@ class APIUsageCRUD:
     @staticmethod
     def get_error_rate(db: Session, api_key: str, hours: int = 24) -> float:
         """Get error rate for an API key"""
-        cutoff_time = datetime.utcnow(
-        ) - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         total = db.query(func.count(APIUsage.id)).filter(
             and_(
@@ -579,28 +563,20 @@ class APIUsageCRUD:
 
         return errors / total if total > 0 else 0
 
-# =====================================================
-# General Database Statistics
-# =====================================================
-
-
 def get_database_statistics(db: Session) -> Dict[str, Any]:
     """Get comprehensive database statistics for system monitoring"""
 
-    # Record counts
     total_medical_records = db.query(
         func.count(MedicalRecord.id)).scalar() or 0
     total_entities = db.query(func.count(ExtractedEntity.id)).scalar() or 0
     total_cache_entries = db.query(func.count(LLMCache.id)).scalar() or 0
 
-    # Unique patients
     total_patients = db.query(
         func.count(func.distinct(MedicalRecord.patient_id))
     ).filter(
         MedicalRecord.patient_id.isnot(None)
     ).scalar() or 0
 
-    # Date ranges
     oldest_record = db.query(
         func.min(MedicalRecord.created_at)
     ).scalar()
@@ -609,7 +585,6 @@ def get_database_statistics(db: Session) -> Dict[str, Any]:
         func.max(MedicalRecord.created_at)
     ).scalar()
 
-    # Entity breakdown
     entity_breakdown = {}
     entity_types = db.query(
         ExtractedEntity.entity_type,
@@ -621,7 +596,6 @@ def get_database_statistics(db: Session) -> Dict[str, Any]:
     for entity_type, count in entity_types:
         entity_breakdown[entity_type] = count
 
-    # Urgency distribution
     urgency_distribution = {}
     urgencies = db.query(
         MedicalRecord.urgency,
@@ -646,32 +620,25 @@ def get_database_statistics(db: Session) -> Dict[str, Any]:
         'urgency_distribution': urgency_distribution
     }
 
-# =====================================================
-# Helper Functions for Router Compatibility
-# =====================================================
-
-
 def create_medical_record(db: Session, text: str, cleaned_text: str,
                           patient_id: str = None, urgency: str = None,
                           department: str = None, created_by: str = None) -> MedicalRecord:
     """Wrapper for creating medical record"""
-    return MedicalRecordCRUD.create(db, text, cleaned_text, patient_id, urgency, department, created_by)
-
+    return MedicalRecordCRUD.create(
+        db, text, cleaned_text, patient_id, urgency, department, created_by
+    )
 
 def bulk_create_entities(db: Session, medical_record_id: int, entities: Dict) -> int:
     """Wrapper for bulk creating entities"""
     return EntityCRUD.bulk_create(db, medical_record_id, entities)
 
-
 def get_patient_records(db: Session, patient_id: str, limit: int = 10) -> List[MedicalRecord]:
     """Wrapper for getting patient records"""
     return MedicalRecordCRUD.get_by_patient(db, patient_id, limit)
 
-
 def get_medical_record(db: Session, record_id: int) -> Optional[MedicalRecord]:
     """Wrapper for getting a medical record"""
     return MedicalRecordCRUD.get_by_id(db, record_id)
-
 
 def get_record_entities(db: Session, record_id: int) -> List[dict]:
     """Get entities for a medical record"""
@@ -688,32 +655,26 @@ def get_record_entities(db: Session, record_id: int) -> List[dict]:
         for e in entities
     ]
 
-
 def count_records_in_period(db: Session, days: int) -> int:
     """Count records in a period"""
     return MedicalRecordCRUD.count_recent(db, days)
-
 
 def count_urgent_cases(db: Session, days: int) -> int:
     """Count urgent cases"""
     cases = MedicalRecordCRUD.get_urgent_cases(db, hours=days*24)
     return len(cases)
 
-
 def count_condition(db: Session, condition: str, days: int) -> int:
     """Count specific condition occurrences"""
     return EntityCRUD.count_condition(db, condition, days)
-
 
 def get_cached_llm_response(db: Session, prompt: str) -> Optional[Dict]:
     """Get cached LLM response"""
     return LLMCacheCRUD.get_cached_response(db, prompt)
 
-
 def cache_llm_response(db: Session, prompt: str, response: Any, model: str = "gpt-4") -> None:
     """Cache LLM response"""
     LLMCacheCRUD.save_response(db, prompt, response, model)
-
 
 def get_cache_stats(db: Session, days: int) -> Dict[str, Any]:
     """Get cache statistics"""
