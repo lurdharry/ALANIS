@@ -14,7 +14,6 @@ import enum
 
 Base = declarative_base()
 
-
 class UrgencyLevel(str, enum.Enum):
     """Urgency levels for medical cases"""
     EMERGENCY = "EMERGENCY"
@@ -23,7 +22,6 @@ class UrgencyLevel(str, enum.Enum):
     MEDIUM = "MEDIUM"
     LOW = "LOW"
     ROUTINE = "ROUTINE"
-
 
 class EntityType(str, enum.Enum):
     """Types of medical entities"""
@@ -43,7 +41,6 @@ class EntityType(str, enum.Enum):
     DOSAGE = "DOSAGE"
     OTHER = "OTHER"
 
-
 class Department(str, enum.Enum):
     """Medical departments"""
     EMERGENCY = "EMERGENCY"
@@ -59,7 +56,6 @@ class Department(str, enum.Enum):
     INFECTIOUS = "INFECTIOUS"
     OTHER = "OTHER"
 
-
 class Patient(Base):
     """Patient information"""
     __tablename__ = "patients"
@@ -74,17 +70,15 @@ class Patient(Base):
     phone = Column(String(50))
     address = Column(Text)
     blood_group = Column(String(10))
-    allergies = Column(JSON)  # List of known allergies
-    medical_history = Column(JSON)  # Chronic conditions, past surgeries
+    allergies = Column(JSON)
+    medical_history = Column(JSON)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
 
-    # Relationships
     medical_records = relationship("MedicalRecord", back_populates="patient")
 
     def __repr__(self):
         return f"<Patient(id={self.patient_id}, name={self.name})>"
-
 
 class MedicalRecord(Base):
     """Medical records/clinical notes"""
@@ -93,28 +87,25 @@ class MedicalRecord(Base):
     id = Column(Integer, primary_key=True, index=True)
     patient_id = Column(String(100), ForeignKey(
         "patients.patient_id"), index=True)
-    text = Column(Text, nullable=False)  # Original text
-    cleaned_text = Column(Text)  # Cleaned/processed text
-    summary = Column(Text)  # AI-generated summary
-    urgency = Column(String(50))  # Urgency level
-    department = Column(String(50))  # Assigned department
-    created_by = Column(String(100))  # Doctor/API key that created
+    text = Column(Text, nullable=False)
+    cleaned_text = Column(Text)
+    summary = Column(Text)
+    urgency = Column(String(50))
+    department = Column(String(50))
+    created_by = Column(String(100))
     created_at = Column(DateTime, server_default=func.now(), index=True)
     updated_at = Column(DateTime, onupdate=func.now())
 
-    # Metadata
-    source = Column(String(50))  # API, Manual, Import
+    source = Column(String(50))
     language = Column(String(10), default="en")
-    record_metadata = Column(JSON)  # Additional metadata
+    record_metadata = Column(JSON)
 
-    # Relationships
     patient = relationship("Patient", back_populates="medical_records")
     entities = relationship(
         "ExtractedEntity", back_populates="medical_record", cascade="all, delete-orphan")
     classifications = relationship(
         "Classification", back_populates="medical_record", cascade="all, delete-orphan")
 
-    # Indexes for performance
     __table_args__ = (
         Index('idx_patient_created', 'patient_id', 'created_at'),
         Index('idx_urgency_created', 'urgency', 'created_at'),
@@ -135,7 +126,6 @@ class MedicalRecord(Base):
             'entities': [e.to_dict() for e in self.entities] if self.entities else []
         }
 
-
 class ExtractedEntity(Base):
     """Extracted medical entities from text"""
     __tablename__ = "extracted_entities"
@@ -143,19 +133,17 @@ class ExtractedEntity(Base):
     id = Column(Integer, primary_key=True, index=True)
     medical_record_id = Column(Integer, ForeignKey(
         "medical_records.id"), index=True)
-    entity_type = Column(String(50), index=True)  # SYMPTOM, CONDITION, etc.
-    text = Column(String(500), index=True)  # The actual entity text
-    normalized_text = Column(String(500))  # Normalized/standardized form
+    entity_type = Column(String(50), index=True)
+    text = Column(String(500), index=True)
+    normalized_text = Column(String(500))
     confidence = Column(Float, default=1.0)
-    start_pos = Column(Integer)  # Start position in original text
-    end_pos = Column(Integer)  # End position in original text
-    entity_metadata = Column(JSON)  # Additional entity info
+    start_pos = Column(Integer)
+    end_pos = Column(Integer)
+    entity_metadata = Column(JSON)
     created_at = Column(DateTime, server_default=func.now())
 
-    # Relationships
     medical_record = relationship("MedicalRecord", back_populates="entities")
 
-    # Indexes
     __table_args__ = (
         Index('idx_entity_type_text', 'entity_type', 'text'),
         Index('idx_record_type', 'medical_record_id', 'entity_type'),
@@ -171,7 +159,6 @@ class ExtractedEntity(Base):
             'confidence': self.confidence
         }
 
-
 class Classification(Base):
     """Clinical classification/triage results"""
     __tablename__ = "classifications"
@@ -179,21 +166,19 @@ class Classification(Base):
     id = Column(Integer, primary_key=True, index=True)
     medical_record_id = Column(Integer, ForeignKey(
         "medical_records.id"), index=True)
-    urgency = Column(String(50))  # EMERGENCY, URGENT, etc.
-    department = Column(String(50))  # Recommended department
+    urgency = Column(String(50))
+    department = Column(String(50))
     confidence = Column(Float)
-    risk_factors = Column(JSON)  # List of identified risk factors
-    red_flags = Column(JSON)  # Critical symptoms
-    recommendations = Column(JSON)  # Action recommendations
+    risk_factors = Column(JSON)
+    red_flags = Column(JSON)
+    recommendations = Column(JSON)
     created_at = Column(DateTime, server_default=func.now())
 
-    # Relationships
     medical_record = relationship(
         "MedicalRecord", back_populates="classifications")
 
     def __repr__(self):
         return f"<Classification(urgency={self.urgency}, dept={self.department})>"
-
 
 class LLMCache(Base):
     """Cache for LLM responses to save API costs"""
@@ -208,6 +193,7 @@ class LLMCache(Base):
     completion_tokens = Column(Integer)
     total_tokens = Column(Integer)
     cost_usd = Column(Float)
+    hits = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, server_default=func.now(), index=True)
     expires_at = Column(DateTime)
 
@@ -218,7 +204,6 @@ class LLMCache(Base):
 
     def __repr__(self):
         return f"<LLMCache(id={self.id}, model={self.model_name})>"
-
 
 class APIUsage(Base):
     """Track API usage for billing and monitoring"""
@@ -244,11 +229,6 @@ class APIUsage(Base):
     def __repr__(self):
         return f"<APIUsage(key={self.api_key}, endpoint={self.endpoint})>"
 
-# =====================================================
-# Supporting Models
-# =====================================================
-
-
 class DiagnosticCode(Base):
     """ICD-10/11 diagnostic codes"""
     __tablename__ = "diagnostic_codes"
@@ -263,7 +243,6 @@ class DiagnosticCode(Base):
     def __repr__(self):
         return f"<DiagnosticCode(code={self.code})>"
 
-
 class Medication(Base):
     """Medication database with Nigerian availability"""
     __tablename__ = "medications"
@@ -271,12 +250,12 @@ class Medication(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(200), index=True)
     generic_name = Column(String(200))
-    brand_names = Column(JSON)  # List of brand names
-    dosage_forms = Column(JSON)  # Tablet, syrup, injection
+    brand_names = Column(JSON)
+    dosage_forms = Column(JSON)
     nafdac_registered = Column(Boolean, default=False)
     locally_manufactured = Column(Boolean, default=False)
-    average_cost_ngn = Column(Float)  # Average cost in Naira
-    availability = Column(String(50))  # High, Medium, Low
+    average_cost_ngn = Column(Float)
+    availability = Column(String(50))
     contraindications = Column(JSON)
     side_effects = Column(JSON)
     created_at = Column(DateTime, server_default=func.now())
@@ -284,7 +263,6 @@ class Medication(Base):
 
     def __repr__(self):
         return f"<Medication(name={self.name})>"
-
 
 class HealthFacility(Base):
     """Nigerian health facilities directory"""
@@ -307,7 +285,6 @@ class HealthFacility(Base):
     def __repr__(self):
         return f"<HealthFacility(name={self.name}, state={self.state})>"
 
-
 class DiseaseOutbreak(Base):
     """Track disease outbreaks for public health"""
     __tablename__ = "disease_outbreaks"
@@ -327,11 +304,6 @@ class DiseaseOutbreak(Base):
 
     def __repr__(self):
         return f"<Outbreak(disease={self.disease}, state={self.state})>"
-
-# =====================================================
-# Analytics/Reporting Tables
-# =====================================================
-
 
 class AnalyticsSnapshot(Base):
     """Daily analytics snapshots for reporting"""

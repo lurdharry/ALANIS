@@ -10,7 +10,6 @@ __all__ = [
     "medical_router"
 ]
 
-# Router prefixes and tags for organization
 ROUTER_CONFIG = {
     "medical": {
         "prefix": "/medical",

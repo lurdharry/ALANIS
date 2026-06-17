@@ -5,6 +5,7 @@ Provides dependency functions for clean separation of concerns.
 Manages instances of services and handles their lifecycle.
 """
 
+from collections import defaultdict
 from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Optional
@@ -15,22 +16,16 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from src.clinical_nlp.llm.medical_llm import MedicalLLM
 
-
 from src.config import settings
 from src.preprocessing.medical_text_cleaner import MedicalTextCleaner
 from src.entity_extraction.medical_entity_extractor import MedicalEntityExtractor
 from src.clinical_nlp.medical_report.clinical_classifier import ClinicalClassifier
 from .services.medical_service import MedicalService
+from .services.medical_workflow_service import MedicalWorkflowService
 
 logger = logging.getLogger(__name__)
 
-# Security scheme for API authentication (optional)
 security = HTTPBearer(auto_error=False)
-
-
-# ============================================
-# SINGLETON INSTANCES (Created Once)
-# ============================================
 
 @lru_cache()
 def get_text_cleaner() -> MedicalTextCleaner:
@@ -41,7 +36,6 @@ def get_text_cleaner() -> MedicalTextCleaner:
     logger.debug("Creating MedicalTextCleaner instance")
     return MedicalTextCleaner()
 
-
 @lru_cache()
 def get_entity_extractor() -> MedicalEntityExtractor:
     """
@@ -51,7 +45,6 @@ def get_entity_extractor() -> MedicalEntityExtractor:
     logger.debug("Creating MedicalEntityExtractor instance")
     return MedicalEntityExtractor()
 
-
 @lru_cache()
 def get_classifier() -> ClinicalClassifier:
     """
@@ -60,7 +53,6 @@ def get_classifier() -> ClinicalClassifier:
     """
     logger.debug("Creating ClinicalClassifier instance")
     return ClinicalClassifier()
-
 
 @lru_cache()
 def get_medical_llm() -> Optional[MedicalLLM]:
@@ -79,11 +71,6 @@ def get_medical_llm() -> Optional[MedicalLLM]:
     logger.debug("Creating MedicalLLM instance")
     return MedicalLLM()
 
-
-# ============================================
-# SERVICE LAYER (Main Business Logic)
-# ============================================
-
 def get_medical_service(
     text_cleaner: MedicalTextCleaner = Depends(get_text_cleaner),
     entity_extractor: MedicalEntityExtractor = Depends(get_entity_extractor),
@@ -101,10 +88,15 @@ def get_medical_service(
         medical_llm=llm
     )
 
-
-# ============================================
-# AUTHENTICATION (Optional)
-# ============================================
+def get_medical_workflow_service(
+    medical_service: MedicalService = Depends(get_medical_service),
+) -> MedicalWorkflowService:
+    """
+    Get the application workflow service.
+    Wraps the NLP MedicalService with persistence and analytics so routers
+    stay thin.
+    """
+    return MedicalWorkflowService(medical_service)
 
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
@@ -113,11 +105,9 @@ async def get_current_user(
     Simple bearer token authentication (optional).
     In production, validate token against database or JWT.
     """
-    # If authentication is not required, return None
     if not getattr(settings, "REQUIRE_AUTH", False):
         return None
 
-    # Check if credentials provided
     if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -125,43 +115,33 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Validate token (simplified - in production, check against database)
     token = credentials.credentials
-    if token != settings.get("API_TOKEN", ""):
+    if token != getattr(settings, "API_TOKEN", ""):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Return user info (in production, fetch from database)
     return {"user_id": "authenticated_user"}
-
-
-# ============================================
-# REQUEST VALIDATION
-# ============================================
 
 def validate_text_input(text: str) -> str:
     """
     Validate text input for API endpoints.
     Raises HTTPException if invalid.
     """
-    # Check if text is empty
     if not text or not text.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Text input cannot be empty"
         )
 
-    # Check text length
-    if len(text) > 50000:  # ~10 pages
+    if len(text) > 50000:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Text too long (max 50,000 characters)"
         )
 
-    # Check for minimum medical content
     if len(text) < 10:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -169,7 +149,6 @@ def validate_text_input(text: str) -> str:
         )
 
     return text.strip()
-
 
 def validate_patient_age(age: Optional[int]) -> Optional[int]:
     """
@@ -186,11 +165,6 @@ def validate_patient_age(age: Optional[int]) -> Optional[int]:
 
     return age
 
-
-# ============================================
-# CACHE MANAGEMENT
-# ============================================
-
 def clear_caches():
     """
     Clear all cached instances.
@@ -202,14 +176,9 @@ def clear_caches():
     get_medical_llm.cache_clear()
     logger.info("All dependency caches cleared")
 
-
-# ============================================
-# HEALTH CHECKS
-# ============================================
 def check_dependencies_health() -> dict:
     health = {}
 
-    # Just check if things load without errors
     for name, getter in [
         ("text_cleaner", get_text_cleaner),
         ("entity_extractor", get_entity_extractor),
@@ -219,17 +188,11 @@ def check_dependencies_health() -> dict:
             getter()
             health[name] = "healthy"
         except Exception as e:
-            health[name] = f"✗ {str(e)[:50]}"
+            health[name] = f"error: {str(e)[:50]}"
 
-    # Check LLM
     health["llm"] = "healthy" if settings.ENABLE_LLM else "Disabled"
 
     return health
-
-# ============================================
-# RATE LIMITING (Optional)
-# ============================================
-
 
 class RateLimiter:
     """
@@ -238,29 +201,24 @@ class RateLimiter:
     """
 
     def __init__(self):
-        self.requests = {}  # Track requests per IP
+        self.requests: dict = defaultdict(list)
 
     async def check_rate_limit(self, client_ip: str) -> bool:
         now = datetime.now()
         minute_ago = now - timedelta(minutes=1)
 
-        # Clean old requests
         self.requests[client_ip] = [
             req_time for req_time in self.requests[client_ip]
             if req_time > minute_ago
         ]
 
-        # Check limit
-        if len(self.requests[client_ip]) >= 30:  # 30 requests per minute
+        if len(self.requests[client_ip]) >= 30:
             return False
 
         self.requests[client_ip].append(now)
         return True
 
-
-# Create rate limiter instance
 rate_limiter = RateLimiter()
-
 
 async def check_rate_limit(client_ip: str):
     """
