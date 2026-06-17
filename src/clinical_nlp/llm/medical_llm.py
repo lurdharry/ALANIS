@@ -1,4 +1,3 @@
-# src/clinical_nlp/llm/medical_llm.py
 """
 Medical LLM Integration
 =======================
@@ -15,16 +14,14 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 from src.config import settings
 
-
 logger = logging.getLogger(__name__)
-
 
 @dataclass
 class LLMResponse:
     """Response from LLM API"""
     content: str
     model: str
-    usage: Dict[str, int]  # tokens used
+    usage: Dict[str, int]
     raw_response: Any = None
 
     def to_dict(self) -> dict:
@@ -34,7 +31,6 @@ class LLMResponse:
             'model': self.model,
             'usage': self.usage
         }
-
 
 @dataclass
 class DiagnosisSuggestion:
@@ -55,11 +51,10 @@ class DiagnosisSuggestion:
             'recommended_tests': self.recommended_tests
         }
 
-
 @dataclass
 class TreatmentPlan:
     """AI-generated treatment plan"""
-    medications: List[Dict[str, str]]  # name, dosage, duration
+    medications: List[Dict[str, str]]
     interventions: List[str]
     monitoring: List[str]
     follow_up: str
@@ -75,11 +70,6 @@ class TreatmentPlan:
             'patient_education': self.patient_education
         }
 
-
-# ============================================
-# MAIN LLM CLASS
-# ============================================
-
 class MedicalLLM:
     """
     Medical LLM integration for clinical insights.
@@ -92,25 +82,19 @@ class MedicalLLM:
         self.model = settings.LLM_MODEL
         self.api_key = settings.LLM_API_KEY
 
-        # Initialize OpenAI client if using OpenAI
         if self.provider == "openai" and self.api_key:
             self.client = OpenAI(api_key=self.api_key)
-        # System prompt for Nigerian healthcare
         self.system_prompt = """You are an expert medical AI assistant specializing in Nigerian healthcare.
         Consider the following context:
         - Common conditions: malaria, typhoid, hypertension, diabetes, respiratory infections
         - Available medications: Use drugs commonly available in Nigerian pharmacies
         - Resource constraints: Consider limited diagnostic capabilities in some areas
         - Local practices: Be aware of traditional medicine use alongside modern medicine
-        
+
         Provide practical, evidence-based medical advice suitable for the Nigerian healthcare system.
         Always emphasize when urgent medical attention is needed."""
 
         logger.info("MedicalLLM initialized with %s provider", self.provider)
-
-    # ============================================
-    # MAIN METHODS
-    # ============================================
 
     def suggest_diagnosis(self,
                           symptoms: List[str],
@@ -139,19 +123,15 @@ class MedicalLLM:
 
         prompt = self._build_diagnosis_prompt(symptoms, history, vitals)
 
-        # Get LLM response
         response = self._call_llm(prompt, response_format="json")
 
-        # Parse response
         try:
             content = response.content
             if not content.startswith('{'):
-                # Look for JSON in the text
                 json_match = re.search(r'\{.*\}', content, re.DOTALL)
                 if json_match:
                     content = json_match.group()
                 else:
-                    # Fallback: create structured response from text
                     return DiagnosisSuggestion(
                         primary=content.split(
                             '\n')[0] if content else "Unknown",
@@ -177,7 +157,6 @@ class MedicalLLM:
         except (json.JSONDecodeError, KeyError) as e:
             logger.error("Failed to parse diagnosis response: %s", e)
 
-            # Return default suggestion
             return DiagnosisSuggestion(
                 primary="Unable to determine",
                 differential=[],
@@ -204,15 +183,12 @@ class MedicalLLM:
             TreatmentPlan with medications and interventions
         """
 
-        # Build prompt
         prompt = self._build_treatment_prompt(
             diagnosis, patient_age, allergies, comorbidities
         )
 
-        # Get LLM response
         response = self._call_llm(prompt, response_format="json")
 
-        # Parse response
         try:
             data = json.loads(response.content)
 
@@ -230,7 +206,6 @@ class MedicalLLM:
         except (json.JSONDecodeError, KeyError) as e:
             logger.error("Failed to parse treatment response: %s", e)
 
-            # Return default plan
             return TreatmentPlan(
                 medications=[],
                 interventions=["Consult healthcare provider"],
@@ -255,10 +230,10 @@ class MedicalLLM:
         2. Key findings
         3. Diagnosis/Assessment
         4. Treatment plan
-        
+
         Clinical note:
         {text}
-        
+
         Provide a brief, structured summary."""
 
         response = self._call_llm(prompt)
@@ -281,20 +256,16 @@ class MedicalLLM:
         """
 
         prompt = f"""Explain this medical information to a patient in {language_level} language:
-        
+
         Diagnosis: {diagnosis}
         Treatment: {treatment}
-        
+
         Use clear, non-medical terms. For Nigerian context, be culturally sensitive.
         Explain what the condition is, why treatment is needed, and what to expect.
         Keep it reassuring but honest."""
 
         response = self._call_llm(prompt)
         return response.content
-
-    # ============================================
-    # PROMPT BUILDERS
-    # ============================================
 
     def _build_diagnosis_prompt(self,
                                 symptoms: List[str],
@@ -304,11 +275,11 @@ class MedicalLLM:
 
         prompt = """Based on the following clinical presentation, suggest a diagnosis.
         Consider common conditions in Nigeria (malaria, typhoid, etc.).
-        
+
         Symptoms: {symptoms}
         {history_section}
         {vitals_section}
-        
+
         Return JSON with this structure:
         {{
             "primary_diagnosis": "most likely diagnosis",
@@ -318,12 +289,10 @@ class MedicalLLM:
             "recommended_tests": ["test 1", "test 2"]
         }}"""
 
-        # history if provided
         history_section = ""
         if history:
             history_section = f"\nHistory: {history}"
 
-        # vitals if provided
         vitals_section = ""
         if vitals:
             vitals_section = f"\nVitals: {json.dumps(vitals)}"
@@ -341,14 +310,14 @@ class MedicalLLM:
                                 comorbidities: Optional[List[str]]) -> str:
         """Build prompt for treatment plan"""
 
-        prompt = """Generate a treatment plan for this diagnosis using medications 
+        prompt = """Generate a treatment plan for this diagnosis using medications
         available in Nigeria. Consider local guidelines and resource availability.
-        
+
         Diagnosis: {diagnosis}
         {age_section}
         {allergy_section}
         {comorbidity_section}
-        
+
         Return JSON with this structure:
         {{
             "medications": [
@@ -360,10 +329,12 @@ class MedicalLLM:
             "patient_education": ["education point 1", "education point 2"]
         }}"""
 
-        # sections if provided
         age_section = f"\nPatient age: {patient_age}" if patient_age else ""
         allergy_section = f"\nAllergies: {', '.join(allergies)}" if allergies else ""
-        comorbidity_section = f"\nComorbidities: {', '.join(comorbidities)}" if comorbidities else ""
+        comorbidity_section = (
+            f"\nComorbidities: {', '.join(comorbidities)}"
+            if comorbidities else ""
+        )
 
         return prompt.format(
             diagnosis=diagnosis,
@@ -385,9 +356,6 @@ class MedicalLLM:
             diagnoses.append("Meningitis (rule out)")
 
         return diagnoses[:3]
-    # ============================================
-    # LLM INTERACTION
-    # ============================================
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
     def _call_llm(self,
@@ -413,21 +381,22 @@ class MedicalLLM:
             )
 
         try:
-            # Call OpenAI API
             if self.provider == "openai":
                 messages = [
                     {"role": "system", "content": self.system_prompt},
                     {"role": "user", "content": prompt}
                 ]
 
-                # Make API call
-                completion = self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    max_completion_tokens=1000
-                )
+                call_kwargs = {
+                    "model": self.model,
+                    "messages": messages,
+                    "max_completion_tokens": 1000,
+                }
+                if response_format == "json":
+                    call_kwargs["response_format"] = {"type": "json_object"}
 
-                # Extract response
+                completion = self.client.chat.completions.create(**call_kwargs)
+
                 content = completion.choices[0].message.content
                 usage = {
                     "prompt_tokens": completion.usage.prompt_tokens,
@@ -443,7 +412,6 @@ class MedicalLLM:
                 )
 
             else:
-                # Placeholder for other providers
                 logger.warning(
                     "Provider %s not fully implemented", self.provider)
                 return LLMResponse(
